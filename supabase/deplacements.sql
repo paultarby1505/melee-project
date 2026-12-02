@@ -29,12 +29,12 @@ alter table public.minibus_vehicles
 
 update public.minibus_vehicles
   set name = 'Minibus ancien', fuel = 'Diesel', consumption_l_100 = 8,
-      wear_cost_per_km = 0.15
+      wear_cost_per_km = 0.08
   where id = 'ancien' and consumption_l_100 = 0;
 
 update public.minibus_vehicles
   set name = 'Minibus récent', fuel = 'Diesel', consumption_l_100 = 7.1,
-      wear_cost_per_km = 0.15
+      wear_cost_per_km = 0.08
   where id = 'recent' and consumption_l_100 = 0;
 
 -- ---------------------------------------------------------------------
