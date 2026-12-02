@@ -18757,7 +18757,10 @@ export default function MeleeApp() {
               ].sort().reverse();
               const months = [
                 ...new Set(
-                  minibusTrips.map((t) => t.tripDate.slice(0, 7))
+                  [
+                    ...minibusTrips.map((t) => t.tripDate.slice(0, 7)),
+                    ...(f.period.startsWith('month:') ? [f.period.slice(6)] : []),
+                  ]
                 ),
               ].sort().reverse();
               const monthLabel = (m) => {
@@ -18951,6 +18954,79 @@ export default function MeleeApp() {
                     </p>
                   ) : tripsView === 'suivi' ? (
                     <>
+                      {/* NAVIGATION MOIS PAR MOIS */}
+
+                      {(() => {
+                        const current = f.period.startsWith('month:')
+                          ? f.period.slice(6)
+                          : null;
+                        const shiftMonth = (delta) => {
+                          const base = current || todayISO().slice(0, 7);
+                          let [yy, mm] = base.split('-').map(Number);
+                          if (current) mm += delta;
+                          if (mm < 1) {
+                            mm = 12;
+                            yy -= 1;
+                          } else if (mm > 12) {
+                            mm = 1;
+                            yy += 1;
+                          }
+                          setF({
+                            period: `month:${yy}-${String(mm).padStart(2, '0')}`,
+                          });
+                        };
+                        return (
+                          <div
+                            className="flex items-center justify-between gap-2 mb-3"
+                            style={{
+                              background: 'var(--chalk)',
+                              color: 'var(--ink)',
+                              border: '1px solid var(--line)',
+                              borderRadius: 12,
+                              padding: '6px 8px',
+                            }}
+                          >
+                            <button
+                              className="icon-btn"
+                              title="Mois précédent"
+                              onClick={() => shiftMonth(-1)}
+                            >
+                              <ChevronLeft size={18} />
+                            </button>
+                            <div className="text-center">
+                              <div className="font-display text-lg">
+                                {current ? monthLabel(current) : periodLabel}
+                              </div>
+                              {current ? (
+                                <button
+                                  className="text-xs"
+                                  style={{
+                                    color: 'var(--pitch)',
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                  }}
+                                  onClick={() => setF({ period: 'all' })}
+                                >
+                                  Voir toutes les dates
+                                </button>
+                              ) : (
+                                <span className="text-xs" style={{ opacity: 0.7 }}>
+                                  Flèches : afficher mois par mois
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              className="icon-btn"
+                              title="Mois suivant"
+                              onClick={() => shiftMonth(1)}
+                            >
+                              <ChevronRight size={18} />
+                            </button>
+                          </div>
+                        );
+                      })()}
+
                       {/* INDICATEURS */}
 
                       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
