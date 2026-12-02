@@ -7493,43 +7493,53 @@ function buildTripsPdf({ trips, periodLabel, filtersLabel, seasonLabel, logo }) 
   const H = 210;
   const M = 12;
   const YELLOW = [227, 177, 0];
+  const YELLOW_SOFT = [252, 243, 205];
+  const CREAM = [248, 246, 239];
   const BLACK = [20, 20, 20];
+  const GREY = [110, 110, 110];
+  const LINE = [226, 222, 208];
+  const bottom = H - 16;
 
-  // En-tête
-  doc.setFillColor(...BLACK);
-  doc.rect(0, 0, W, 30, 'F');
-  doc.setFillColor(...YELLOW);
-  doc.rect(0, 30, W, 1.6, 'F');
-
-  let titleX = M;
-  if (logo) {
-    try {
-      doc.addImage(logo, 'PNG', M, 4, 35, 22);
-      titleX = M + 40;
-    } catch (e) {
-      console.warn(e);
+  function drawPageHeader(title, subtitle) {
+    doc.setFillColor(...BLACK);
+    doc.rect(0, 0, W, 30, 'F');
+    doc.setFillColor(...YELLOW);
+    doc.rect(0, 30, W, 1.6, 'F');
+    let titleX = M;
+    if (logo) {
+      try {
+        doc.addImage(logo, 'PNG', M, 4, 35, 22);
+        titleX = M + 40;
+      } catch (e) {
+        console.warn(e);
+      }
     }
+    doc.setTextColor(...YELLOW);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text(title, titleX, 13);
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(subtitle, titleX, 20);
+    if (filtersLabel) doc.text(filtersLabel, titleX, 25);
+    const generated = `Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+    doc.text(generated, W - M, 20, { align: 'right' });
   }
-  doc.setTextColor(...YELLOW);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.text("Gestion de l'entente", titleX, 13);
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text(`Récapitulatif des déplacements · Période : ${periodLabel}`, titleX, 20);
-  if (filtersLabel) doc.text(filtersLabel, titleX, 25);
-  const generated = `Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
-  doc.text(generated, W - M, 20, { align: 'right' });
 
-  // Tableau
+  drawPageHeader(
+    "Gestion de l'entente",
+    `Récapitulatif des déplacements · Période : ${periodLabel}`
+  );
+
+  // ---------- Tableau ----------
   const cols = [
     { key: 'date', label: 'Date', w: 19 },
     { key: 'cat', label: 'Catégorie', w: 20 },
     { key: 'dest', label: 'Destination', w: 52 },
-    { key: 'veh', label: 'Véhicule', w: 18 },
-    { key: 'ob', label: 'OB', w: 10, right: true },
-    { key: 'usb', label: 'USB', w: 11, right: true },
+    { key: 'veh', label: 'Minibus', w: 18, center: true },
+    { key: 'ob', label: 'OB', w: 10, center: true },
+    { key: 'usb', label: 'USB', w: 11, center: true },
     { key: 'km', label: 'Distance A/R', w: 23, right: true },
     { key: 'fuel', label: 'Carburant', w: 21, right: true },
     { key: 'wear', label: 'Usure', w: 20, right: true },
@@ -7537,26 +7547,54 @@ function buildTripsPdf({ trips, periodLabel, filtersLabel, seasonLabel, logo }) 
     { key: 'partOb', label: 'Part OB', w: 27, right: true },
     { key: 'partUsb', label: 'Part USB', w: 27, right: true },
   ];
+  // Séparateurs verticaux entre les groupes de colonnes
+  const groupStarts = new Set(['veh', 'km', 'total', 'partOb']);
   const tableW = cols.reduce((s, c) => s + c.w, 0);
   const x0 = (W - tableW) / 2;
-  let y = 40;
-  const bottom = H - 16;
-
-  function drawHeader() {
-    doc.setFillColor(...YELLOW);
-    doc.rect(x0, y, tableW, 8, 'F');
-    doc.setTextColor(...BLACK);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+  const colX = {};
+  {
     let x = x0;
     cols.forEach((c) => {
-      doc.text(c.label, c.right ? x + c.w - 2 : x + 2, y + 5.4, {
-        align: c.right ? 'right' : 'left',
-      });
+      colX[c.key] = x;
       x += c.w;
     });
-    y += 8;
+  }
+  const tableStarts = [];
+  let y = 40;
+
+  function cellText(c, text, ty) {
+    if (c.center) {
+      doc.text(text, colX[c.key] + c.w / 2, ty, { align: 'center' });
+    } else if (c.right) {
+      doc.text(text, colX[c.key] + c.w - 2.5, ty, { align: 'right' });
+    } else {
+      doc.text(text, colX[c.key] + 2.5, ty);
+    }
+  }
+
+  function drawHeader() {
+    tableStarts.push({ page: doc.getNumberOfPages(), y });
+    doc.setFillColor(...BLACK);
+    doc.roundedRect(x0, y, tableW, 9, 2, 2, 'F');
+    doc.rect(x0, y + 5, tableW, 4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    cols.forEach((c) => {
+      doc.setTextColor(
+        ...(['total', 'partOb', 'partUsb'].includes(c.key) ? YELLOW : [255, 255, 255])
+      );
+      cellText(c, c.label.toUpperCase(), y + 5.9);
+    });
+    y += 9;
     doc.setFont('helvetica', 'normal');
+  }
+
+  function drawGroupLines(top, h) {
+    doc.setDrawColor(...LINE);
+    doc.setLineWidth(0.2);
+    cols.forEach((c) => {
+      if (groupStarts.has(c.key)) doc.line(colX[c.key], top, colX[c.key], top + h);
+    });
   }
 
   drawHeader();
@@ -7566,28 +7604,36 @@ function buildTripsPdf({ trips, periodLabel, filtersLabel, seasonLabel, logo }) 
 
   if (trips.length === 0) {
     doc.setFontSize(10);
-    doc.setTextColor(120, 120, 120);
-    doc.text('Aucun déplacement sur cette période.', x0 + 2, y + 7);
+    doc.setTextColor(...GREY);
+    doc.text('Aucun déplacement sur cette période.', x0 + 3, y + 7);
     y += 12;
   }
 
   trips.forEach((t, i) => {
-    const destLines = doc
-      .splitTextToSize(
-        `${t.tripName ? `${t.tripName} — ` : ''}${t.arrival}`,
-        cols[2].w - 4
-      )
-      .slice(0, 2);
-    const rowH = Math.max(7, destLines.length * 4.2 + 3);
+    // Destination : nom du déplacement en gras, lieu en dessous en gris
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    const destTitle = doc.splitTextToSize(t.tripName || t.arrival || '—', cols[2].w - 5)[0];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    const destSub = t.tripName
+      ? doc.splitTextToSize(t.arrival || '', cols[2].w - 5)[0]
+      : '';
+    const rowH = destSub ? 9 : 7;
     if (y + rowH > bottom) {
       doc.addPage();
       y = 14;
       drawHeader();
     }
+    // Fond de ligne : zébrage + colonnes de résultat teintées
     if (i % 2 === 1) {
-      doc.setFillColor(246, 244, 236);
+      doc.setFillColor(...CREAM);
       doc.rect(x0, y, tableW, rowH, 'F');
     }
+    doc.setFillColor(...(i % 2 === 1 ? [249, 236, 186] : YELLOW_SOFT));
+    doc.rect(colX.total, y, cols.find((c) => c.key === 'total').w, rowH, 'F');
+    drawGroupLines(y, rowH);
+
     const shares = computeTripShares(t);
     totals.km += t.kmTotal;
     totals.fuel += t.fuelCost || 0;
@@ -7598,8 +7644,7 @@ function buildTripsPdf({ trips, periodLabel, filtersLabel, seasonLabel, logo }) 
     const values = {
       date: formatDateShortFR(t.tripDate),
       cat: t.category || '—',
-      dest: destLines,
-      veh: MINIBUS_LABELS[t.vehicle] || t.vehicle,
+      dest: destTitle,
       ob: t.obCount != null ? String(t.obCount) : '—',
       usb: t.usbCount != null ? String(t.usbCount) : '—',
       km: pdfKm(t.kmTotal),
@@ -7613,96 +7658,378 @@ function buildTripsPdf({ trips, periodLabel, filtersLabel, seasonLabel, logo }) 
       partOb: shares.ob != null ? pdfMoney(shares.ob) : '—',
       partUsb: shares.usb != null ? pdfMoney(shares.usb) : '—',
     };
-    doc.setTextColor(...BLACK);
-    doc.setFontSize(8.5);
-    let x = x0;
+    const ty = y + rowH / 2 + 1.1;
     cols.forEach((c) => {
-      doc.setFont(
-        'helvetica',
-        ['total', 'partOb', 'partUsb'].includes(c.key) ? 'bold' : 'normal'
-      );
-      doc.text(values[c.key], c.right ? x + c.w - 2 : x + 2, y + 4.8, {
-        align: c.right ? 'right' : 'left',
-      });
-      x += c.w;
+      if (c.key === 'veh') {
+        // Pastille du minibus
+        const label = MINIBUS_LABELS[t.vehicle] || t.vehicle;
+        const pw = c.w - 4;
+        const py = y + rowH / 2 - 2.4;
+        doc.setFillColor(...(t.vehicle === 'recent' ? BLACK : YELLOW));
+        doc.roundedRect(colX.veh + 2, py, pw, 4.8, 2.4, 2.4, 'F');
+        doc.setTextColor(...(t.vehicle === 'recent' ? YELLOW : BLACK));
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7);
+        doc.text(label, colX.veh + c.w / 2, py + 3.3, { align: 'center' });
+        return;
+      }
+      const strong = ['total', 'partOb', 'partUsb'].includes(c.key);
+      doc.setFont('helvetica', strong || c.key === 'dest' ? 'bold' : 'normal');
+      doc.setFontSize(8.5);
+      if (c.key === 'fuel' && values.fuel === 'Non fact.') {
+        doc.setTextColor(...GREY);
+        doc.setFont('helvetica', 'italic');
+      } else if (['date', 'cat'].includes(c.key)) {
+        doc.setTextColor(70, 70, 70);
+      } else {
+        doc.setTextColor(...BLACK);
+      }
+      if (c.key === 'dest') {
+        if (destSub) {
+          doc.text(destTitle, colX.dest + 2.5, y + 3.9);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7);
+          doc.setTextColor(...GREY);
+          doc.text(destSub, colX.dest + 2.5, y + 7.3);
+        } else {
+          doc.text(destTitle, colX.dest + 2.5, ty);
+        }
+      } else {
+        cellText(c, values[c.key], ty);
+      }
     });
-    doc.setDrawColor(225, 222, 210);
+    doc.setDrawColor(...LINE);
+    doc.setLineWidth(0.2);
     doc.line(x0, y + rowH, x0 + tableW, y + rowH);
     y += rowH;
   });
 
   // Ligne de total
-  if (y + 9 > bottom) {
+  if (y + 10 > bottom) {
     doc.addPage();
     y = 14;
   }
   doc.setFillColor(...BLACK);
-  doc.rect(x0, y, tableW, 9, 'F');
+  doc.roundedRect(x0, y, tableW, 10, 2, 2, 'F');
+  doc.rect(x0, y, tableW, 4, 'F');
   doc.setTextColor(...YELLOW);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text(`TOTAL (${trips.length} déplacement${trips.length > 1 ? 's' : ''})`, x0 + 2, y + 6);
-  let xt = x0;
+  doc.text(
+    `TOTAL · ${trips.length} déplacement${trips.length > 1 ? 's' : ''}`,
+    x0 + 2.5,
+    y + 6.4
+  );
+  const totalValues = {
+    ob: String(totals.ob),
+    usb: String(totals.usb),
+    km: pdfKm(totals.km),
+    fuel: pdfMoney(totals.fuel),
+    wear: pdfMoney(totals.wear),
+    total: pdfMoney(totals.total),
+    partOb: pdfMoney(shareTotals.ob),
+    partUsb: pdfMoney(shareTotals.usb),
+  };
   cols.forEach((c) => {
-    const v = { ob: String(totals.ob), usb: String(totals.usb), km: pdfKm(totals.km), fuel: pdfMoney(totals.fuel), wear: pdfMoney(totals.wear), total: pdfMoney(totals.total), partOb: pdfMoney(shareTotals.ob), partUsb: pdfMoney(shareTotals.usb) }[c.key];
-    if (v) doc.text(v, xt + c.w - 2, y + 6, { align: 'right' });
-    xt += c.w;
+    const v = totalValues[c.key];
+    if (!v) return;
+    doc.setTextColor(...(['total', 'partOb', 'partUsb'].includes(c.key) ? YELLOW : [255, 255, 255]));
+    cellText(c, v, y + 6.4);
   });
-  y += 16;
+  y += 10;
 
-  // Récapitulatif financier
-  const boxH = shareTotals.unassigned > 0 ? 58 : 53;
-  if (y + boxH > bottom) {
-    doc.addPage();
-    y = 14;
-  }
-  doc.setDrawColor(...YELLOW);
-  doc.setLineWidth(0.8);
-  doc.rect(x0, y, 120, boxH);
-  doc.setLineWidth(0.2);
-  doc.setFillColor(...YELLOW);
-  doc.rect(x0, y, 120, 7, 'F');
-  doc.setTextColor(...BLACK);
-  doc.setFontSize(10);
-  doc.text('Récapitulatif financier', x0 + 3, y + 5);
-  const summary = [
-    ['Nombre de déplacements', String(trips.length)],
-    ['Personnes transportées (OB / USB)', `${totals.ob + totals.usb} (${totals.ob} / ${totals.usb})`],
-    ['Kilométrage total', pdfKm(totals.km)],
-    ['Total carburant', pdfMoney(totals.fuel)],
-    ['Total usure', pdfMoney(totals.wear)],
-    ['Coût global', pdfMoney(totals.total)],
+  // Cadre fin autour du tableau, sur chaque page
+  const endPage = doc.getNumberOfPages();
+  tableStarts.forEach((s, idx) => {
+    const last = idx === tableStarts.length - 1;
+    doc.setPage(s.page);
+    const endY = last ? y : bottom;
+    doc.setDrawColor(...BLACK);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x0, s.y, tableW, endY - s.y, 2, 2, 'S');
+  });
+  doc.setPage(endPage);
+  y += 8;
+
+  // ---------- Récapitulatif : cartes ----------
+  const cards = [
+    { label: 'Déplacements', value: String(trips.length), sub: `${totals.ob + totals.usb} pers. (${totals.ob} OB / ${totals.usb} USB)` },
+    { label: 'Kilométrage total', value: pdfKm(totals.km), sub: `Carburant ${pdfMoney(totals.fuel)} · Usure ${pdfMoney(totals.wear)}` },
+    { label: 'Coût global', value: pdfMoney(totals.total), sub: 'Carburant + usure', dark: true },
+    { label: 'Part USB', value: pdfMoney(shareTotals.usb), sub: 'Au prorata des effectifs', accent: true },
+    { label: 'Part OB', value: pdfMoney(shareTotals.ob), sub: 'Au prorata des effectifs', accent: true },
   ];
-  const sharesSummary = [
+  const cardH = 22;
+  const gap = 4;
+  const cardW = (tableW - gap * (cards.length - 1)) / cards.length;
+  // Les cartes ne s'affichent que si elles tiennent sous le tableau : les
+  // montants sont de toute façon repris sur la page de validation.
+  const showCards = y + cardH + (shareTotals.unassigned > 0 ? 6 : 0) <= bottom;
+  if (showCards) cards.forEach((c, i) => {
+    const cx = x0 + i * (cardW + gap);
+    if (c.dark) {
+      doc.setFillColor(...BLACK);
+    } else if (c.accent) {
+      doc.setFillColor(...YELLOW_SOFT);
+    } else {
+      doc.setFillColor(...CREAM);
+    }
+    doc.roundedRect(cx, y, cardW, cardH, 2.5, 2.5, 'F');
+    doc.setFillColor(...YELLOW);
+    doc.rect(cx, y + 3, 1.2, cardH - 6, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...(c.dark ? YELLOW : GREY));
+    doc.text(c.label.toUpperCase(), cx + 5, y + 6);
+    doc.setFontSize(14);
+    doc.setTextColor(...(c.dark ? [255, 255, 255] : BLACK));
+    doc.text(c.value, cx + 5, y + 13.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...(c.dark ? [200, 200, 200] : GREY));
+    doc.text(doc.splitTextToSize(c.sub, cardW - 7)[0], cx + 5, y + 18.5);
+  });
+  if (showCards) y += cardH;
+  if (shareTotals.unassigned > 0 && y + 6 <= bottom) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(...GREY);
+    doc.text(
+      `Non réparti (effectifs non saisis) : ${pdfMoney(shareTotals.unassigned)}`,
+      x0,
+      y + 5
+    );
+  }
+
+  // ---------- Page : méthode de calcul et validation ----------
+  doc.addPage();
+  drawPageHeader(
+    'Méthode de calcul et validation',
+    `Récapitulatif des déplacements · Période : ${periodLabel}`
+  );
+
+  const colW = 130;
+  const lx = M + 2;
+  const rx = W - M - 2 - colW;
+  let ly = 42;
+
+  function sectionTitle(n, title, x, yy) {
+    doc.setFillColor(...YELLOW);
+    doc.circle(x + 3, yy - 1.3, 3, 'F');
+    doc.setTextColor(...BLACK);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(String(n), x + 3, yy, { align: 'center' });
+    doc.setFontSize(10.5);
+    doc.text(title, x + 8, yy);
+  }
+
+  function paragraph(text, x, yy, w) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(50, 50, 50);
+    const lines = doc.splitTextToSize(text, w);
+    doc.text(lines, x, yy, { lineHeightFactor: 1.3 });
+    return yy + lines.length * 8.8 * 0.3528 * 1.3;
+  }
+
+  // Tarifs réellement appliqués aux déplacements de la période
+  const rates = [];
+  trips.forEach((t) => {
+    if (!isFuelBilled(t) || t.consumption == null || t.fuelPrice == null) return;
+    const key = `${t.vehicle}|${t.consumption}|${t.fuelPrice}|${t.wearCostPerKm}`;
+    if (rates.some((r) => r.key === key)) return;
+    const fuelPerKm = (Number(t.consumption) / 100) * Number(t.fuelPrice);
+    rates.push({
+      key,
+      vehicle: MINIBUS_LABELS[t.vehicle] || t.vehicle,
+      consumption: Number(t.consumption),
+      fuelPrice: Number(t.fuelPrice),
+      fuelPerKm,
+      wear: Number(t.wearCostPerKm) || 0,
+      total: fuelPerKm + (Number(t.wearCostPerKm) || 0),
+    });
+  });
+  const fmt = (n, d) =>
+    Number(n).toLocaleString('fr-FR', {
+      minimumFractionDigits: d,
+      maximumFractionDigits: d,
+    });
+
+  sectionTitle(1, 'Distance parcourue', lx, ly);
+  ly = paragraph(
+    "La distance est calculée par itinéraire routier (Géoplateforme IGN, OpenStreetMap en secours) entre le lieu de départ et la destination, puis doublée pour un aller-retour.",
+    lx + 8,
+    ly + 5,
+    colW - 8
+  );
+  ly += 5;
+
+  sectionTitle(2, 'Coût au kilomètre', lx, ly);
+  ly = paragraph(
+    "Carburant au km = (consommation ÷ 100) × prix du gazole. On y ajoute un forfait d'usure et d'entretien du minibus. Exemple : 8 L/100 km × 2 €/L = 16 € pour 100 km, soit 0,16 €/km.",
+    lx + 8,
+    ly + 5,
+    colW - 8
+  );
+  ly += 2;
+
+  // Petit tableau des tarifs appliqués
+  if (rates.length) {
+    const rc = [
+      { label: 'Minibus', w: 22 },
+      { label: 'Conso.', w: 22, right: true },
+      { label: 'Gazole', w: 22, right: true },
+      { label: 'Carburant/km', w: 22, right: true },
+      { label: 'Usure/km', w: 17, right: true },
+      { label: 'Total/km', w: 17, right: true },
+    ];
+    const rw = rc.reduce((s, c) => s + c.w, 0);
+    const rxx = lx + 8;
+    doc.setFillColor(...BLACK);
+    doc.roundedRect(rxx, ly, rw, 6.5, 1.5, 1.5, 'F');
+    doc.rect(rxx, ly + 3, rw, 3.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(255, 255, 255);
+    let cx = rxx;
+    rc.forEach((c) => {
+      doc.text(c.label, c.right ? cx + c.w - 2 : cx + 2, ly + 4.4, { align: c.right ? 'right' : 'left' });
+      cx += c.w;
+    });
+    ly += 6.5;
+    rates.slice(0, 6).forEach((r, i) => {
+      if (i % 2 === 1) {
+        doc.setFillColor(...CREAM);
+        doc.rect(rxx, ly, rw, 6, 'F');
+      }
+      const vals = [
+        r.vehicle,
+        `${fmt(r.consumption, 1)} L/100`,
+        `${fmt(r.fuelPrice, 3)} €/L`,
+        `${fmt(r.fuelPerKm, 3)} €`,
+        `${fmt(r.wear, 2)} €`,
+        `${fmt(r.total, 3)} €`,
+      ];
+      doc.setFontSize(8);
+      doc.setTextColor(...BLACK);
+      cx = rxx;
+      rc.forEach((c, j) => {
+        doc.setFont('helvetica', j === rc.length - 1 ? 'bold' : 'normal');
+        doc.text(vals[j], c.right ? cx + c.w - 2 : cx + 2, ly + 4.1, { align: c.right ? 'right' : 'left' });
+        cx += c.w;
+      });
+      ly += 6;
+    });
+    doc.setDrawColor(...BLACK);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(rxx, ly - 6.5 - 6 * Math.min(rates.length, 6), rw, 6.5 + 6 * Math.min(rates.length, 6), 1.5, 1.5, 'S');
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7);
+    doc.setTextColor(...GREY);
+    doc.text('Tarifs par km appliqués aux déplacements de la période.', rxx, ly + 4);
+    ly += 6;
+  }
+  ly += 5;
+
+  sectionTitle(3, 'Coût d’un déplacement', lx, ly);
+  ly = paragraph(
+    "Coût = distance A/R × coût au km (carburant + usure). Pour un déplacement « usure seule », le carburant n'est pas facturé.",
+    lx + 8,
+    ly + 5,
+    colW - 8
+  );
+  ly += 5;
+
+  sectionTitle(4, 'Répartition OB / USB', lx, ly);
+  ly = paragraph(
+    "Chaque déplacement est partagé au prorata des joueurs transportés : Part OB = coût × joueurs OB ÷ (joueurs OB + joueurs USB). La part USB est le reste.",
+    lx + 8,
+    ly + 5,
+    colW - 8
+  );
+  const ex =
+    trips.find((t) => t.obCount > 0 && t.usbCount > 0 && t.totalCost > 0) ||
+    trips.find((t) => (t.obCount || 0) + (t.usbCount || 0) > 0 && t.totalCost > 0);
+  if (ex) {
+    const s = computeTripShares(ex);
+    ly = paragraph(
+      `Exemple : ${pdfMoney(ex.totalCost)} avec ${ex.obCount || 0} OB et ${ex.usbCount || 0} USB, soit OB ${pdfMoney(s.ob)} et USB ${pdfMoney(s.usb)}.`,
+      lx + 8,
+      ly + 1,
+      colW - 8
+    );
+  }
+
+  // Colonne de droite : montants et signatures
+  let ry = 42;
+  doc.setFillColor(...BLACK);
+  doc.roundedRect(rx, ry - 5, colW, 30, 2.5, 2.5, 'F');
+  doc.setTextColor(...YELLOW);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text('MONTANTS À VALIDER', rx + 5, ry + 1);
+  const amounts = [
+    ['Coût global', pdfMoney(totals.total)],
     ['Part USB', pdfMoney(shareTotals.usb)],
     ['Part OB', pdfMoney(shareTotals.ob)],
   ];
-  if (shareTotals.unassigned > 0) {
-    sharesSummary.push([
-      'Non réparti (effectifs non saisis)',
-      pdfMoney(shareTotals.unassigned),
-    ]);
-  }
-  summary.forEach(([label, value], i) => {
-    const ly = y + 12 + i * 4.8;
-    const last = i === summary.length - 1;
-    doc.setFont('helvetica', last ? 'bold' : 'normal');
-    doc.setFontSize(last ? 10 : 9);
-    doc.text(label, x0 + 3, ly);
-    doc.text(value, x0 + 117, ly, { align: 'right' });
+  amounts.forEach(([label, value], i) => {
+    const ax = rx + 5 + i * ((colW - 10) / 3);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(200, 200, 200);
+    doc.text(label, ax, ry + 9);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(...(i === 0 ? [255, 255, 255] : YELLOW));
+    doc.text(value, ax, ry + 16);
   });
-  const sy = y + 12 + summary.length * 4.8;
-  doc.setDrawColor(...YELLOW);
-  doc.line(x0 + 3, sy - 2.6, x0 + 117, sy - 2.6);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('Répartition au prorata des effectifs', x0 + 3, sy + 1);
-  sharesSummary.forEach(([label, value], i) => {
-    const ly = sy + 6 + i * 4.8;
-    doc.setFont('helvetica', i < 2 ? 'bold' : 'normal');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(200, 200, 200);
+  doc.text(`${trips.length} déplacement${trips.length > 1 ? 's' : ''} · ${pdfKm(totals.km)} · ${totals.ob + totals.usb} pers. (${totals.ob} OB / ${totals.usb} USB) · carburant ${pdfMoney(totals.fuel)} · usure ${pdfMoney(totals.wear)}`, rx + 5, ry + 22);
+  ry += 32;
+
+  ry = paragraph(
+    "Les représentants de l'US Baumoise (USB) et de l'OB reconnaissent avoir pris connaissance du présent récapitulatif et de sa méthode de calcul, et en approuvent les montants.",
+    rx,
+    ry,
+    colW
+  );
+  ry += 3;
+
+  const sigW = (colW - 6) / 2;
+  const sigH = bottom - ry - 2;
+  [
+    ['Pour l’US Baumoise (USB)', pdfMoney(shareTotals.usb)],
+    ['Pour l’OB', pdfMoney(shareTotals.ob)],
+  ].forEach(([who, amount], i) => {
+    const sx = rx + i * (sigW + 6);
+    doc.setDrawColor(...BLACK);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(sx, ry, sigW, sigH, 2, 2, 'S');
+    doc.setFillColor(...YELLOW);
+    doc.roundedRect(sx, ry, sigW, 8, 2, 2, 'F');
+    doc.rect(sx, ry + 4, sigW, 4, 'F');
+    doc.setTextColor(...BLACK);
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
-    doc.text(label, x0 + 3, ly);
-    doc.text(value, x0 + 117, ly, { align: 'right' });
+    doc.text(who, sx + 3, ry + 5.4);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...GREY);
+    doc.text(`Part à régler : ${amount}`, sx + 3, ry + 13);
+    const fields = ['Nom et qualité', 'Date'];
+    fields.forEach((f, k) => {
+      const fy = ry + 21 + k * 9;
+      doc.setTextColor(...GREY);
+      doc.text(`${f} :`, sx + 3, fy);
+      doc.setDrawColor(...LINE);
+      doc.line(sx + 24, fy + 0.5, sx + sigW - 3, fy + 0.5);
+    });
+    doc.setTextColor(...GREY);
+    doc.text('Signature, précédée de « Lu et approuvé » :', sx + 3, ry + 39);
   });
 
   // Bas de page sur chaque page
