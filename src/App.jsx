@@ -316,6 +316,57 @@ const EVAL_THEMES = [
       },
     ],
   },
+  {
+    id: 'jeu_pied',
+    label: 'Jeu au pied',
+    subcategories: [
+      { id: 'pied_fort', label: 'Pied fort' },
+      { id: 'pied_faible', label: 'Pied faible' },
+      { id: 'pied_precision', label: 'Précision' },
+      { id: 'pied_distance', label: 'Distance' },
+      {
+        id: 'pied_tactique',
+        label: 'Jeu au pied tactique (à suivre, rasant, par-dessus)',
+      },
+    ],
+  },
+  {
+    id: 'plaquage',
+    label: 'Plaquage',
+    subcategories: [
+      { id: 'plaq_positionnement', label: 'Positionnement' },
+      { id: 'plaq_jambe_forte', label: 'Jambe forte' },
+      { id: 'plaq_impact', label: 'Impact' },
+      { id: 'plaq_securite', label: 'Sécurité' },
+      { id: 'plaq_serrage', label: 'Serrage de bras' },
+    ],
+  },
+  {
+    id: 'valeurs',
+    label: 'Valeurs du rugby',
+    subcategories: [
+      {
+        id: 'val_emotions',
+        label: 'Je maîtrise mes émotions',
+      },
+      {
+        id: 'val_groupe',
+        label: 'Je suis acteur de la vie de groupe (autonomie)',
+      },
+      {
+        id: 'val_assiduite',
+        label: 'Je suis assidu(e) aux matchs et aux entraînements',
+      },
+      {
+        id: 'val_affaires',
+        label: 'Je prends soin de mes affaires',
+      },
+      {
+        id: 'val_rangement',
+        label: "J'aide au rangement du matériel",
+      },
+    ],
+  },
 ];
 
 /* =========================================================
@@ -1329,26 +1380,147 @@ function isOnline(user) {
   );
 }
 
+// Seuls les critères notés comptent : une évaluation faite avant l'ajout
+// d'un critère ou d'un thème garde sa moyenne d'origine.
 function getThemeAverage(scores, theme) {
-  const values = theme.subcategories.map(
-    (sub) => scores[sub.id] || 0
-  );
+  const values = theme.subcategories
+    .map((sub) => scores[sub.id] || 0)
+    .filter((v) => v > 0);
 
   const sum = values.reduce((a, b) => a + b, 0);
 
   return values.length ? sum / values.length : 0;
 }
 
-function getThemeAverages(scores) {
-  return EVAL_THEMES.map((theme) => ({
+// Critères propres à chaque poste : le thème « Spécifique au poste »
+// reprend ceux des postes cochés sur la fiche du joueur.
+const POSITION_CRITERIA = {
+  pilier_gauche: [
+    'Placement en mêlée',
+    'Poussée en mêlée',
+    'Lift en touche',
+    'Déblayage dans les rucks',
+  ],
+  pilier_droit: [
+    'Placement en mêlée',
+    'Poussée en mêlée',
+    'Lift en touche',
+    'Déblayage dans les rucks',
+  ],
+  talonneur: [
+    'Lancer en touche',
+    'Talonnage en mêlée',
+    'Placement en mêlée',
+    'Déblayage dans les rucks',
+  ],
+  deuxieme_ligne: [
+    'Saut en touche',
+    'Poussée en mêlée',
+    'Lift en touche',
+    'Récupération des renvois',
+  ],
+  troisieme_ligne_aile: [
+    'Grattage / contest au sol',
+    'Soutien du porteur',
+    'Plaquage offensif',
+    'Liaison avants / trois-quarts',
+  ],
+  troisieme_ligne_centre: [
+    'Contrôle du ballon en fond de mêlée',
+    'Départ de mêlée',
+    'Soutien du porteur',
+    'Couverture défensive',
+  ],
+  demi_melee: [
+    'Passe depuis le sol',
+    'Vitesse d’éjection',
+    'Animation / communication',
+    'Jeu au pied de dégagement',
+  ],
+  demi_ouverture: [
+    'Jeu au pied d’occupation',
+    'Choix de jeu',
+    'Organisation de la ligne',
+    'Passe longue',
+  ],
+  centre: [
+    'Fixation et passe',
+    'Percussion',
+    'Défense en ligne',
+    'Lignes de course',
+  ],
+  ailier: [
+    'Vitesse / finition',
+    'Duel en 1 contre 1',
+    'Couverture du fond',
+    'Réception du jeu au pied',
+  ],
+  arriere: [
+    'Réception du jeu au pied',
+    'Relance / contre-attaque',
+    'Placement en couverture',
+    'Jeu au pied',
+  ],
+};
+
+function positionTheme(positionIds) {
+  const subcategories = [];
+  const seen = new Set();
+
+  sortPositions(positionIds).forEach((posId) => {
+    (POSITION_CRITERIA[posId] || []).forEach((label, i) => {
+      const key = label.toLowerCase();
+
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      subcategories.push({
+        id: `poste_${posId}_${i + 1}`,
+        label,
+        position: getPosition(posId).label,
+      });
+    });
+  });
+
+  return subcategories.length
+    ? {
+        id: 'poste',
+        label: 'Spécifique au poste',
+        subcategories,
+      }
+    : null;
+}
+
+// Thèmes d'un joueur : les thèmes communs, plus ceux de ses postes
+// (et des postes déjà notés dans une évaluation, s'il en a changé).
+function getEvalThemes(player, ...scoresList) {
+  const ids = new Set(player?.positions || []);
+
+  scoresList.forEach((scores) =>
+    Object.keys(scores || {}).forEach((key) => {
+      const m = key.match(/^poste_(.+)_\d+$/);
+
+      if (m && (scores[key] || 0) > 0) ids.add(m[1]);
+    })
+  );
+
+  const extra = positionTheme([...ids]);
+
+  return extra ? [...EVAL_THEMES, extra] : EVAL_THEMES;
+}
+
+function getThemeAverages(scores, themes = EVAL_THEMES) {
+  return themes.map((theme) => ({
     id: theme.id,
     label: theme.label,
     value: getThemeAverage(scores || {}, theme),
   }));
 }
 
-function getOverallAverage(scores) {
-  const averages = getThemeAverages(scores);
+function getOverallAverage(scores, themes = EVAL_THEMES) {
+  const averages = getThemeAverages(scores, themes).filter(
+    (t) => t.value > 0
+  );
 
   const sum = averages.reduce(
     (a, t) => a + t.value,
@@ -5289,6 +5461,12 @@ const PLAYER_POSITIONS = [
 
 const POSITION_GROUPS = ['Avants', 'Trois-quarts'];
 
+const RADAR_LABELS = {
+  physique: 'Physique',
+  valeurs: 'Valeurs',
+  poste: 'Poste',
+};
+
 const THEME_SHORT_LABELS = {
   passe: 'Passe',
   physique: 'Phys.',
@@ -5296,6 +5474,10 @@ const THEME_SHORT_LABELS = {
   posture: 'Post.',
   attaque: 'Att.',
   cognitif: 'Cogn.',
+  jeu_pied: 'Pied',
+  plaquage: 'Plaq.',
+  poste: 'Poste',
+  valeurs: 'Val.',
 };
 
 function getPosition(id) {
@@ -5329,6 +5511,24 @@ function formatPlayerAge(age) {
   if (!text) return '';
 
   return /^\d+$/.test(text) ? `${text} ans` : text;
+}
+
+function formatMeasure(value, unit) {
+  if (value === null || value === undefined || value === '')
+    return '';
+
+  return `${String(value).replace('.', ',')} ${unit}`;
+}
+
+function playerMeta(player) {
+  return [
+    player.category,
+    formatPlayerAge(player.age),
+    formatMeasure(player.heightCm, 'cm'),
+    formatMeasure(player.weightKg, 'kg'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function playerInitials(player) {
@@ -5498,7 +5698,7 @@ function RadarChart({ data, compare = null, size = 300 }) {
                 letterSpacing: '.06em',
               }}
             >
-              {d.label}
+              {RADAR_LABELS[d.id] || d.label}
             </text>
             <text
               x={labelPoint.x}
@@ -5563,6 +5763,14 @@ function ScoreBar({ value, delta = null }) {
   );
 }
 
+function parseMeasure(text) {
+  const value = Number(String(text).replace(',', '.').trim());
+
+  return String(text).trim() && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
 function PlayerFormModal({
   initial = null,
   onSubmit,
@@ -5584,6 +5792,12 @@ function PlayerFormModal({
   );
   const [positions, setPositions] = useState(
     initial?.positions || []
+  );
+  const [heightCm, setHeightCm] = useState(
+    initial?.heightCm != null ? String(initial.heightCm) : ''
+  );
+  const [weightKg, setWeightKg] = useState(
+    initial?.weightKg != null ? String(initial.weightKg) : ''
   );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -5612,6 +5826,8 @@ function PlayerFormModal({
       age: age.trim() || null,
       category,
       positions: sortPositions(positions),
+      heightCm: parseMeasure(heightCm),
+      weightKg: parseMeasure(weightKg),
     });
 
     setBusy(false);
@@ -5692,6 +5908,36 @@ function PlayerFormModal({
                 ))}
               </select>
             </div>
+
+            <div>
+              <label>Taille (cm)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={heightCm}
+                placeholder="ex. 145"
+                onChange={(e) =>
+                  setHeightCm(e.target.value)
+                }
+              />
+            </div>
+
+            <div>
+              <label>Poids (kg)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={weightKg}
+                placeholder="ex. 38,5"
+                onChange={(e) =>
+                  setWeightKg(e.target.value)
+                }
+              />
+            </div>
           </div>
 
           <div>
@@ -5769,12 +6015,95 @@ function PlayerFormModal({
   );
 }
 
+// Critères les plus faibles d'une évaluation, proposés comme axes de travail.
+function suggestPriorities(scores, themes, exclude = []) {
+  const taken = new Set(exclude.map((t) => t.toLowerCase()));
+  const items = [];
+
+  themes.forEach((theme) =>
+    theme.subcategories.forEach((sub) => {
+      const v = scores?.[sub.id] || 0;
+
+      if (v > 0 && v <= 2 && !taken.has(sub.label.toLowerCase()))
+        items.push({ label: sub.label, value: v });
+    })
+  );
+
+  return items
+    .sort((a, b) => a.value - b.value)
+    .slice(0, 5)
+    .map((i) => i.label);
+}
+
+function PrioritiesEditor({ value, onChange, suggestions = [] }) {
+  function update(index, text) {
+    onChange(value.map((v, i) => (i === index ? text : v)));
+  }
+
+  function remove(index) {
+    onChange(value.filter((_, i) => i !== index));
+  }
+
+  return (
+    <div className="ev-priorities-editor">
+      {value.map((text, i) => (
+        <div key={i} className="ev-priority-input">
+          <span className="ev-priority-num">{i + 1}</span>
+          <input
+            value={text}
+            placeholder="ex. Travailler le plaquage côté faible"
+            onChange={(e) => update(i, e.target.value)}
+            autoFocus={!text && i === value.length - 1}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            title="Retirer"
+            onClick={() => remove(i)}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      ))}
+
+      <button
+        type="button"
+        className="link-btn"
+        onClick={() => onChange([...value, ''])}
+      >
+        + Ajouter un axe de travail
+      </button>
+
+      {suggestions.length > 0 && (
+        <div className="ev-priority-suggestions">
+          <span className="ev-muted">Suggestions (notes les plus basses) :</span>
+          {suggestions.map((label) => (
+            <button
+              type="button"
+              key={label}
+              className="ev-filter"
+              onClick={() => onChange([...value, label])}
+            >
+              + {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function cleanPriorities(list) {
+  return list.map((t) => t.trim()).filter(Boolean);
+}
+
 function EvaluationFormModal({
   player,
   onSubmit,
   onCancel,
 }) {
   const [scores, setScores] = useState({});
+  const [priorities, setPriorities] = useState([]);
   const [busy, setBusy] = useState(false);
 
   function setScore(subId, value) {
@@ -5784,12 +6113,14 @@ function EvaluationFormModal({
     }));
   }
 
-  const total = EVAL_THEMES.reduce(
+  const themes = getEvalThemes(player);
+
+  const total = themes.reduce(
     (n, t) => n + t.subcategories.length,
     0
   );
 
-  const rated = EVAL_THEMES.reduce(
+  const rated = themes.reduce(
     (n, t) =>
       n +
       t.subcategories.filter((s) => scores[s.id])
@@ -5801,7 +6132,7 @@ function EvaluationFormModal({
 
   async function submit() {
     setBusy(true);
-    await onSubmit(scores);
+    await onSubmit(scores, cleanPriorities(priorities));
     setBusy(false);
   }
 
@@ -5827,9 +6158,7 @@ function EvaluationFormModal({
             {player.firstName} {player.lastName}
           </h3>
           <p className="ev-muted" style={{ marginTop: 2 }}>
-            {[player.category, formatPlayerAge(player.age)]
-              .filter(Boolean)
-              .join(' · ')}
+            {playerMeta(player)}
           </p>
 
           <div className="ev-progress-row">
@@ -5848,7 +6177,7 @@ function EvaluationFormModal({
         </div>
 
         <div className="ev-eval-modal-body">
-          {EVAL_THEMES.map((theme) => {
+          {themes.map((theme) => {
             const themeRated = theme.subcategories.every(
               (s) => scores[s.id]
             );
@@ -5875,7 +6204,14 @@ function EvaluationFormModal({
 
                 {theme.subcategories.map((sub) => (
                   <div key={sub.id} className="ev-sub-row">
-                    <span>{sub.label}</span>
+                    <span>
+                      {sub.label}
+                      {sub.position && (
+                        <span className="ev-sub-pos">
+                          {sub.position}
+                        </span>
+                      )}
+                    </span>
                     <StarPicker
                       value={scores[sub.id] || 0}
                       onChange={(v) =>
@@ -5891,6 +6227,22 @@ function EvaluationFormModal({
           <p className="ev-muted" style={{ marginTop: 4 }}>
             1 = à travailler · 3 = acquis · 5 = excellent
           </p>
+
+          <section className="ev-theme-block ev-priorities-block">
+            <div className="ev-theme-block-head">
+              <h4>Axes de travail prioritaires</h4>
+              <span className="ev-muted">Facultatif</span>
+            </div>
+            <PrioritiesEditor
+              value={priorities}
+              onChange={setPriorities}
+              suggestions={suggestPriorities(
+                scores,
+                themes,
+                priorities
+              )}
+            />
+          </section>
         </div>
 
         <div className="ev-eval-modal-foot">
@@ -5993,7 +6345,11 @@ function EvaluationsListView({
         (s, p) =>
           s +
           getOverallAverage(
-            latestByPlayer[p.id].latest.scores
+            latestByPlayer[p.id].latest.scores,
+            getEvalThemes(
+              p,
+              latestByPlayer[p.id].latest.scores
+            )
           ),
         0
       ) / evaluated.length
@@ -6107,10 +6463,16 @@ function EvaluationsListView({
           {filtered.map((player) => {
             const info = latestByPlayer[player.id];
             const overall = info
-              ? getOverallAverage(info.latest.scores)
+              ? getOverallAverage(
+                  info.latest.scores,
+                  getEvalThemes(player, info.latest.scores)
+                )
               : null;
             const themes = info
-              ? getThemeAverages(info.latest.scores)
+              ? getThemeAverages(
+                  info.latest.scores,
+                  getEvalThemes(player, info.latest.scores)
+                )
               : null;
 
             return (
@@ -6130,12 +6492,7 @@ function EvaluationsListView({
                       {player.firstName} {player.lastName}
                     </p>
                     <p className="ev-muted">
-                      {[
-                        player.category,
-                        formatPlayerAge(player.age),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      {playerMeta(player)}
                     </p>
                   </div>
 
@@ -6204,7 +6561,30 @@ function PlayerEvaluationView({
   onSelectEvaluation,
   onDeletePlayer,
   onDeleteEvaluation,
+  onSavePriorities,
 }) {
+  const [editingPriorities, setEditingPriorities] =
+    useState(null);
+  const [savingPriorities, setSavingPriorities] =
+    useState(false);
+
+  useEffect(() => {
+    setEditingPriorities(null);
+  }, [viewingEvaluation?.id]);
+
+  async function savePriorities() {
+    setSavingPriorities(true);
+
+    const ok = await onSavePriorities(
+      viewingEvaluation.id,
+      cleanPriorities(editingPriorities)
+    );
+
+    setSavingPriorities(false);
+
+    if (ok) setEditingPriorities(null);
+  }
+
   const viewingIndex = viewingEvaluation
     ? evaluations.findIndex(
         (e) => e.id === viewingEvaluation.id
@@ -6216,21 +6596,27 @@ function PlayerEvaluationView({
       ? evaluations[viewingIndex + 1] || null
       : null;
 
+  const themeDefs = getEvalThemes(
+    player,
+    viewingEvaluation?.scores,
+    previous?.scores
+  );
+
   const themes = viewingEvaluation
-    ? getThemeAverages(viewingEvaluation.scores)
+    ? getThemeAverages(viewingEvaluation.scores, themeDefs)
     : [];
   const previousThemes = previous
-    ? getThemeAverages(previous.scores)
+    ? getThemeAverages(previous.scores, themeDefs)
     : null;
 
   const overall = viewingEvaluation
-    ? getOverallAverage(viewingEvaluation.scores)
+    ? getOverallAverage(viewingEvaluation.scores, themeDefs)
     : null;
   const previousOverall = previous
-    ? getOverallAverage(previous.scores)
+    ? getOverallAverage(previous.scores, themeDefs)
     : null;
 
-  const sortedThemes = [...themes].sort(
+  const sortedThemes = themes.filter((t) => t.value > 0).sort(
     (a, b) => b.value - a.value
   );
   const strength = sortedThemes[0];
@@ -6250,9 +6636,7 @@ function PlayerEvaluationView({
 
         <div className="ev-hero-main">
           <p className="eyebrow" style={{ fontSize: 11 }}>
-            {[player.category, formatPlayerAge(player.age)]
-              .filter(Boolean)
-              .join(' · ')}
+            {playerMeta(player)}
           </p>
           <h1 className="font-display text-2xl">
             {player.firstName} {player.lastName}
@@ -6347,7 +6731,7 @@ function PlayerEvaluationView({
                 )}
               </p>
 
-              {themes.length > 1 &&
+              {sortedThemes.length > 1 &&
                 strength.value !== weakness.value && (
                   <div className="ev-insights">
                     <div>
@@ -6371,14 +6755,16 @@ function PlayerEvaluationView({
                 <h2 className="font-display">Détail par thème</h2>
               </div>
 
-              {EVAL_THEMES.map((theme, idx) => (
+              {themeDefs.map((theme, idx) => (
                 <div key={theme.id} className="ev-theme-detail">
                   <div className="ev-theme-detail-head">
                     <span>{theme.label}</span>
                     <ScoreBar
                       value={themes[idx].value}
                       delta={
-                        previousThemes
+                        previousThemes &&
+                        previousThemes[idx].value > 0 &&
+                        themes[idx].value > 0
                           ? themes[idx].value -
                             previousThemes[idx].value
                           : null
@@ -6411,6 +6797,74 @@ function PlayerEvaluationView({
             </div>
           </div>
 
+          <div className="panel ev-priorities-panel" style={{ marginTop: 16 }}>
+            <div className="panel-head">
+              <h2 className="font-display">
+                Axes de travail prioritaires
+              </h2>
+              {editingPriorities === null && (
+                <button
+                  className="link-btn"
+                  onClick={() =>
+                    setEditingPriorities(
+                      viewingEvaluation.priorities?.length
+                        ? [...viewingEvaluation.priorities]
+                        : ['']
+                    )
+                  }
+                >
+                  {viewingEvaluation.priorities?.length
+                    ? 'Modifier'
+                    : '+ Ajouter'}
+                </button>
+              )}
+            </div>
+
+            {editingPriorities !== null ? (
+              <>
+                <PrioritiesEditor
+                  value={editingPriorities}
+                  onChange={setEditingPriorities}
+                  suggestions={suggestPriorities(
+                    viewingEvaluation.scores,
+                    themeDefs,
+                    editingPriorities
+                  )}
+                />
+                <div className="flex justify-end gap-2 mt-4">
+                  <button
+                    className="btn-secondary"
+                    onClick={() => setEditingPriorities(null)}
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    className="btn-primary"
+                    onClick={savePriorities}
+                    disabled={savingPriorities}
+                  >
+                    {savingPriorities
+                      ? 'Enregistrement…'
+                      : 'Enregistrer'}
+                  </button>
+                </div>
+              </>
+            ) : viewingEvaluation.priorities?.length ? (
+              <ol className="ev-priority-list">
+                {viewingEvaluation.priorities.map((text, i) => (
+                  <li key={i}>
+                    <span className="ev-priority-num">{i + 1}</span>
+                    {text}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="ev-muted">
+                Aucun axe de travail pour cette évaluation.
+              </p>
+            )}
+          </div>
+
           <div className="panel" style={{ marginTop: 16 }}>
             <div className="panel-head">
               <h2 className="font-display">Historique</h2>
@@ -6421,10 +6875,17 @@ function PlayerEvaluationView({
             </div>
 
             {evaluations.map((ev, i) => {
-              const score = getOverallAverage(ev.scores);
+              const score = getOverallAverage(
+                ev.scores,
+                getEvalThemes(player, ev.scores)
+              );
               const before = evaluations[i + 1];
               const delta = before
-                ? score - getOverallAverage(before.scores)
+                ? score -
+                  getOverallAverage(
+                    before.scores,
+                    getEvalThemes(player, before.scores)
+                  )
                 : null;
               const active = viewingEvaluation.id === ev.id;
 
@@ -11044,6 +11505,8 @@ export default function MeleeApp() {
             positions: Array.isArray(p.positions)
               ? p.positions
               : [],
+            heightCm: p.height_cm ?? null,
+            weightKg: p.weight_kg ?? null,
             createdBy: p.created_by || '',
             createdAt: p.created_at,
           })
@@ -11056,6 +11519,9 @@ export default function MeleeApp() {
             id: e.id,
             playerId: e.player_id,
             scores: e.scores || {},
+            priorities: Array.isArray(e.priorities)
+              ? e.priorities
+              : [],
             evaluatedBy: e.evaluated_by || '',
             createdAt: e.created_at,
           })
@@ -14054,6 +14520,8 @@ export default function MeleeApp() {
             age: data.age,
             category: data.category,
             positions: data.positions,
+            height_cm: data.heightCm,
+            weight_kg: data.weightKg,
             created_by: session.displayName,
           });
 
@@ -14085,6 +14553,8 @@ export default function MeleeApp() {
             age: data.age,
             category: data.category,
             positions: data.positions,
+            height_cm: data.heightCm,
+            weight_kg: data.weightKg,
           })
           .eq('id', id);
 
@@ -14126,7 +14596,11 @@ export default function MeleeApp() {
     }
   }
 
-  async function createEvaluation(playerId, scores) {
+  async function createEvaluation(
+    playerId,
+    scores,
+    priorities = []
+  ) {
     try {
       const { error } =
         await supabase
@@ -14135,6 +14609,7 @@ export default function MeleeApp() {
             id: genId(),
             player_id: playerId,
             scores,
+            priorities,
             evaluated_by: session.displayName,
           });
 
@@ -14152,6 +14627,32 @@ export default function MeleeApp() {
       showToast(
         "Impossible d'enregistrer l'évaluation."
       );
+    }
+  }
+
+  async function updateEvaluationPriorities(id, priorities) {
+    try {
+      const { error } =
+        await supabase
+          .from('evaluations')
+          .update({ priorities })
+          .eq('id', id);
+
+      if (error) throw error;
+
+      await loadData();
+
+      showToast('Axes de travail enregistrés.');
+
+      return true;
+    } catch (error) {
+      console.error(error);
+
+      showToast(
+        "Impossible d'enregistrer les axes de travail."
+      );
+
+      return false;
     }
   }
 
@@ -16249,6 +16750,85 @@ export default function MeleeApp() {
           font-size:16px;
           cursor:pointer;
           transition:.12s;
+        }
+
+        .melee-app .ev-sub-pos {
+          display:inline-block;
+          margin-left:8px;
+          font-size:11px;
+          font-weight:600;
+          color:var(--pitch);
+          opacity:.8;
+        }
+
+        .melee-app .ev-priorities-editor {
+          display:flex;
+          flex-direction:column;
+          gap:8px;
+          padding:4px 0 10px;
+        }
+
+        .melee-app .ev-priorities-editor .link-btn {
+          align-self:flex-start;
+        }
+
+        .melee-app .ev-priority-input {
+          display:flex;
+          align-items:center;
+          gap:8px;
+        }
+
+        .melee-app .ev-priority-input input {
+          flex:1;
+        }
+
+        .melee-app .ev-priority-num {
+          display:inline-flex;
+          align-items:center;
+          justify-content:center;
+          width:24px;
+          height:24px;
+          flex-shrink:0;
+          border-radius:50%;
+          background:var(--pitch);
+          color:var(--on-pitch);
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:14px;
+        }
+
+        .melee-app .ev-priority-suggestions {
+          display:flex;
+          flex-wrap:wrap;
+          align-items:center;
+          gap:6px;
+        }
+
+        .melee-app .ev-priority-suggestions .ev-muted {
+          width:100%;
+        }
+
+        .melee-app .ev-priority-list {
+          list-style:none;
+          margin:0;
+          padding:0;
+          display:flex;
+          flex-direction:column;
+          gap:8px;
+        }
+
+        .melee-app .ev-priority-list li {
+          display:flex;
+          align-items:center;
+          gap:12px;
+          padding:10px 12px;
+          border-radius:10px;
+          background:var(--chalk);
+          font-size:14px;
+        }
+
+        .melee-app .ev-priorities-panel {
+          border-color:rgba(255,237,0,.25);
         }
 
         .melee-app .ev-rating-btn:hover {
@@ -19915,6 +20495,9 @@ export default function MeleeApp() {
                       },
                     })
                   }
+                  onSavePriorities={
+                    updateEvaluationPriorities
+                  }
                   onDeleteEvaluation={(id) =>
                     setConfirmState({
                       message:
@@ -23277,10 +23860,11 @@ export default function MeleeApp() {
       {showEvaluationForm && selectedPlayer && (
         <EvaluationFormModal
           player={selectedPlayer}
-          onSubmit={(scores) =>
+          onSubmit={(scores, priorities) =>
             createEvaluation(
               selectedPlayer.id,
-              scores
+              scores,
+              priorities
             )
           }
           onCancel={() =>
