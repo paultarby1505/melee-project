@@ -5273,9 +5273,107 @@ function WeekView({
   );
 }
 
-function RadarChart({ data, size = 260 }) {
+const PLAYER_POSITIONS = [
+  { id: 'pilier_gauche', num: '1', label: 'Pilier gauche', group: 'Avants' },
+  { id: 'talonneur', num: '2', label: 'Talonneur', group: 'Avants' },
+  { id: 'pilier_droit', num: '3', label: 'Pilier droit', group: 'Avants' },
+  { id: 'deuxieme_ligne', num: '4-5', label: '2e ligne', group: 'Avants' },
+  { id: 'troisieme_ligne_aile', num: '6-7', label: '3e ligne aile', group: 'Avants' },
+  { id: 'troisieme_ligne_centre', num: '8', label: '3e ligne centre', group: 'Avants' },
+  { id: 'demi_melee', num: '9', label: 'Demi de mêlée', group: 'Trois-quarts' },
+  { id: 'demi_ouverture', num: '10', label: "Demi d'ouverture", group: 'Trois-quarts' },
+  { id: 'centre', num: '12-13', label: 'Centre', group: 'Trois-quarts' },
+  { id: 'ailier', num: '11-14', label: 'Ailier', group: 'Trois-quarts' },
+  { id: 'arriere', num: '15', label: 'Arrière', group: 'Trois-quarts' },
+];
+
+const POSITION_GROUPS = ['Avants', 'Trois-quarts'];
+
+const THEME_SHORT_LABELS = {
+  passe: 'Passe',
+  physique: 'Phys.',
+  defense: 'Déf.',
+  posture: 'Post.',
+  attaque: 'Att.',
+  cognitif: 'Cogn.',
+};
+
+function getPosition(id) {
+  return (
+    PLAYER_POSITIONS.find((p) => p.id === id) || {
+      id,
+      num: '',
+      label: id,
+      group: '',
+    }
+  );
+}
+
+function sortPositions(ids) {
+  const order = PLAYER_POSITIONS.map((p) => p.id);
+
+  return [...(ids || [])].sort((a, b) => {
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
+
+// L'âge peut être un nombre (« 12 ») ou du texte libre (« U12 », « 12 ans ½ »).
+function formatPlayerAge(age) {
+  if (age === null || age === undefined) return '';
+
+  const text = String(age).trim();
+
+  if (!text) return '';
+
+  return /^\d+$/.test(text) ? `${text} ans` : text;
+}
+
+function playerInitials(player) {
+  return (
+    (player.firstName || '').charAt(0) +
+    (player.lastName || '').charAt(0)
+  ).toUpperCase();
+}
+
+function scoreTone(value) {
+  if (value >= 4) return 'high';
+  if (value >= 3) return 'mid';
+  if (value > 0) return 'low';
+  return 'none';
+}
+
+function PositionChips({ positions, small = false }) {
+  const list = sortPositions(positions);
+
+  if (!list.length) return null;
+
+  return (
+    <div className="ev-pos-list">
+      {list.map((id) => {
+        const pos = getPosition(id);
+
+        return (
+          <span
+            key={id}
+            className={`ev-pos-chip${small ? ' small' : ''}`}
+          >
+            {pos.num && (
+              <span className="ev-pos-num">{pos.num}</span>
+            )}
+            {pos.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function RadarChart({ data, compare = null, size = 300 }) {
   const center = size / 2;
-  const maxRadius = size / 2 - 44;
+  const maxRadius = size / 2 - 52;
   const levels = 5;
   const angleStep = (2 * Math.PI) / data.length;
 
@@ -5289,38 +5387,48 @@ function RadarChart({ data, size = 260 }) {
     };
   }
 
+  function pathFor(values) {
+    return values
+      .map((d, i) => pointFor(i, d.value))
+      .map((p) => `${p.x},${p.y}`)
+      .join(' ');
+  }
+
   const dataPoints = data.map((d, i) =>
     pointFor(i, d.value)
   );
 
-  const dataPath = dataPoints
-    .map((p) => `${p.x},${p.y}`)
-    .join(' ');
-
   const gridPolygons = Array.from(
     { length: levels },
-    (_, levelIdx) => {
-      const levelValue =
-        ((levelIdx + 1) / levels) * 5;
-
-      return data
-        .map((_, i) => pointFor(i, levelValue))
+    (_, levelIdx) =>
+      data
+        .map((_, i) =>
+          pointFor(i, ((levelIdx + 1) / levels) * 5)
+        )
         .map((p) => `${p.x},${p.y}`)
-        .join(' ');
-    }
+        .join(' ')
   );
 
   return (
     <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
+      width="100%"
+      style={{ maxWidth: size + 80 }}
+      viewBox={`-40 0 ${size + 80} ${size}`}
+      role="img"
+      aria-label="Profil du joueur par thème"
     >
+      <defs>
+        <radialGradient id="ev-radar-fill">
+          <stop offset="0%" stopColor="#FFED00" stopOpacity="0.15" />
+          <stop offset="100%" stopColor="#FFED00" stopOpacity="0.45" />
+        </radialGradient>
+      </defs>
+
       {gridPolygons.map((poly, i) => (
         <polygon
           key={i}
           points={poly}
-          fill="none"
+          fill={i === levels - 1 ? 'rgba(255,255,255,.02)' : 'none'}
           stroke="var(--line)"
           strokeWidth="1"
         />
@@ -5342,12 +5450,22 @@ function RadarChart({ data, size = 260 }) {
         );
       })}
 
+      {compare && (
+        <polygon
+          points={pathFor(compare)}
+          fill="none"
+          stroke="var(--ink-light)"
+          strokeWidth="1.5"
+          strokeDasharray="4 4"
+        />
+      )}
+
       <polygon
-        points={dataPath}
-        fill="var(--pitch)"
-        fillOpacity="0.35"
-        stroke="var(--pitch-dark)"
+        points={pathFor(data)}
+        fill="url(#ev-radar-fill)"
+        stroke="var(--pitch)"
         strokeWidth="2"
+        strokeLinejoin="round"
       />
 
       {dataPoints.map((p, i) => (
@@ -5355,27 +5473,46 @@ function RadarChart({ data, size = 260 }) {
           key={i}
           cx={p.x}
           cy={p.y}
-          r="3"
-          fill="var(--pitch-dark)"
+          r="4"
+          fill="var(--bg)"
+          stroke="var(--pitch)"
+          strokeWidth="2"
         />
       ))}
 
       {data.map((d, i) => {
-        const labelPoint = pointFor(i, 6.4);
+        const labelPoint = pointFor(i, 6.5);
 
         return (
-          <text
-            key={i}
-            x={labelPoint.x}
-            y={labelPoint.y}
-            fontSize="11"
-            fontWeight="600"
-            textAnchor="middle"
-            dominantBaseline="middle"
-            fill="var(--ink)"
-          >
-            {d.label}
-          </text>
+          <g key={i}>
+            <text
+              x={labelPoint.x}
+              y={labelPoint.y - 7}
+              fontSize="11"
+              fontWeight="600"
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fill="var(--ink-light)"
+              style={{
+                textTransform: 'uppercase',
+                letterSpacing: '.06em',
+              }}
+            >
+              {d.label}
+            </text>
+            <text
+              x={labelPoint.x}
+              y={labelPoint.y + 9}
+              fontSize="15"
+              fontWeight="700"
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fill="var(--ink)"
+              fontFamily="'Barlow Condensed',sans-serif"
+            >
+              {d.value ? d.value.toFixed(1) : '–'}
+            </text>
+          </g>
         );
       })}
     </svg>
@@ -5384,46 +5521,82 @@ function RadarChart({ data, size = 260 }) {
 
 function StarPicker({ value, onChange }) {
   return (
-    <div className="flex gap-1">
+    <div className="ev-rating" role="radiogroup">
       {[1, 2, 3, 4, 5].map((n) => (
         <button
           type="button"
           key={n}
+          role="radio"
+          aria-checked={n === value}
+          aria-label={`${n} sur 5`}
+          className={`ev-rating-btn${n <= value ? ' on' : ''}${n === value ? ' current' : ''}`}
           onClick={() => onChange(n)}
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: 2,
-          }}
         >
-          <Star
-            size={18}
-            fill={
-              n <= value ? 'var(--pitch)' : 'none'
-            }
-            color={
-              n <= value
-                ? 'var(--pitch)'
-                : 'var(--line)'
-            }
-          />
+          {n}
         </button>
       ))}
     </div>
   );
 }
 
-function PlayerFormModal({ onSubmit, onCancel }) {
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [age, setAge] = useState('');
+function ScoreBar({ value, delta = null }) {
+  return (
+    <div className="ev-bar-row">
+      <div className="ev-bar">
+        <div
+          className={`ev-bar-fill ${scoreTone(value)}`}
+          style={{ width: `${(value / 5) * 100}%` }}
+        />
+      </div>
+      <span className="ev-bar-value">
+        {value ? value.toFixed(1) : '–'}
+      </span>
+      {delta !== null && Math.abs(delta) >= 0.05 && (
+        <span
+          className={`ev-delta ${delta > 0 ? 'up' : 'down'}`}
+        >
+          {delta > 0 ? '+' : ''}
+          {delta.toFixed(1)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PlayerFormModal({
+  initial = null,
+  onSubmit,
+  onCancel,
+}) {
+  const [firstName, setFirstName] = useState(
+    initial?.firstName || ''
+  );
+  const [lastName, setLastName] = useState(
+    initial?.lastName || ''
+  );
+  const [age, setAge] = useState(
+    initial?.age !== null && initial?.age !== undefined
+      ? String(initial.age)
+      : ''
+  );
   const [category, setCategory] = useState(
-    PLAYER_CATEGORIES[0]
+    initial?.category || PLAYER_CATEGORIES[0]
+  );
+  const [positions, setPositions] = useState(
+    initial?.positions || []
   );
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  function submit() {
+  function togglePosition(id) {
+    setPositions((prev) =>
+      prev.includes(id)
+        ? prev.filter((p) => p !== id)
+        : [...prev, id]
+    );
+  }
+
+  async function submit() {
     if (!firstName.trim() || !lastName.trim()) {
       setError(
         'Le nom et le prénom sont obligatoires.'
@@ -5431,18 +5604,28 @@ function PlayerFormModal({ onSubmit, onCancel }) {
       return;
     }
 
-    onSubmit({
+    setBusy(true);
+
+    await onSubmit({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
-      age: age ? Number(age) : null,
+      age: age.trim() || null,
       category,
+      positions: sortPositions(positions),
     });
+
+    setBusy(false);
   }
 
   return (
     <div className="modal-overlay" onClick={onCancel}>
       <div
         className="modal-card"
+        style={{
+          maxWidth: 560,
+          maxHeight: '90vh',
+          overflowY: 'auto',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -5453,15 +5636,15 @@ function PlayerFormModal({ onSubmit, onCancel }) {
           <X size={14} />
         </button>
 
+        <p className="eyebrow" style={{ fontSize: 11 }}>
+          Évaluations
+        </p>
         <h3 className="font-display text-lg">
-          Nouveau joueur
+          {initial ? 'Modifier le joueur' : 'Nouveau joueur'}
         </h3>
 
-        <div
-          className="mt-4"
-          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-        >
-          <div className="grid grid-cols-2 gap-3">
+        <div className="ev-form">
+          <div className="ev-form-grid">
             <div>
               <label>Prénom</label>
               <input
@@ -5482,15 +5665,12 @@ function PlayerFormModal({ onSubmit, onCancel }) {
                 }
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
             <div>
               <label>Âge</label>
               <input
-                type="number"
-                min="0"
                 value={age}
+                placeholder="ex. 11, 11 ans ½, U12…"
                 onChange={(e) =>
                   setAge(e.target.value)
                 }
@@ -5514,6 +5694,52 @@ function PlayerFormModal({ onSubmit, onCancel }) {
             </div>
           </div>
 
+          <div>
+            <div className="ev-form-label-row">
+              <label style={{ margin: 0 }}>
+                Postes joués
+              </label>
+              <span className="ev-muted">
+                {positions.length
+                  ? `${positions.length} sélectionné${positions.length > 1 ? 's' : ''}`
+                  : 'Plusieurs choix possibles'}
+              </span>
+            </div>
+
+            {POSITION_GROUPS.map((group) => (
+              <div key={group} className="ev-pos-group">
+                <p className="ev-pos-group-title">
+                  {group}
+                </p>
+                <div className="ev-pos-picker">
+                  {PLAYER_POSITIONS.filter(
+                    (p) => p.group === group
+                  ).map((pos) => {
+                    const on = positions.includes(pos.id);
+
+                    return (
+                      <button
+                        type="button"
+                        key={pos.id}
+                        className={`ev-pos-option${on ? ' on' : ''}`}
+                        aria-pressed={on}
+                        onClick={() =>
+                          togglePosition(pos.id)
+                        }
+                      >
+                        <span className="ev-pos-num">
+                          {pos.num}
+                        </span>
+                        {pos.label}
+                        {on && <Check size={13} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
           {error && (
             <p className="text-xs" style={{ color: 'var(--red)' }}>
               {error}
@@ -5526,8 +5752,16 @@ function PlayerFormModal({ onSubmit, onCancel }) {
             Annuler
           </button>
 
-          <button className="btn-primary" onClick={submit}>
-            Créer
+          <button
+            className="btn-primary"
+            onClick={submit}
+            disabled={busy}
+          >
+            {busy
+              ? 'Enregistrement…'
+              : initial
+                ? 'Enregistrer'
+                : 'Créer'}
           </button>
         </div>
       </div>
@@ -5550,11 +5784,20 @@ function EvaluationFormModal({
     }));
   }
 
-  const allRated = EVAL_THEMES.every((theme) =>
-    theme.subcategories.every(
-      (sub) => scores[sub.id]
-    )
+  const total = EVAL_THEMES.reduce(
+    (n, t) => n + t.subcategories.length,
+    0
   );
+
+  const rated = EVAL_THEMES.reduce(
+    (n, t) =>
+      n +
+      t.subcategories.filter((s) => scores[s.id])
+        .length,
+    0
+  );
+
+  const allRated = rated === total;
 
   async function submit() {
     setBusy(true);
@@ -5565,97 +5808,679 @@ function EvaluationFormModal({
   return (
     <div className="modal-overlay" onClick={onCancel}>
       <div
-        className="modal-card"
-        style={{
-          maxWidth: 560,
-          maxHeight: '85vh',
-          overflowY: 'auto',
-        }}
+        className="modal-card ev-eval-modal"
         onClick={(e) => e.stopPropagation()}
       >
-        <button
-          className="icon-btn"
-          style={{ position: 'absolute', top: 14, right: 14 }}
-          onClick={onCancel}
-        >
-          <X size={14} />
-        </button>
+        <div className="ev-eval-modal-head">
+          <button
+            className="icon-btn"
+            style={{ position: 'absolute', top: 14, right: 14 }}
+            onClick={onCancel}
+          >
+            <X size={14} />
+          </button>
 
-        <h3 className="font-display text-lg">
-          Nouvelle évaluation
-        </h3>
+          <p className="eyebrow" style={{ fontSize: 11 }}>
+            Nouvelle évaluation
+          </p>
+          <h3 className="font-display text-lg">
+            {player.firstName} {player.lastName}
+          </h3>
+          <p className="ev-muted" style={{ marginTop: 2 }}>
+            {[player.category, formatPlayerAge(player.age)]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
 
-        <p
-          className="text-sm"
-          style={{ color: 'var(--ink-light)' }}
-        >
-          {player.firstName} {player.lastName} ·{' '}
-          {player.category}
-        </p>
+          <div className="ev-progress-row">
+            <div className="ev-bar">
+              <div
+                className="ev-bar-fill high"
+                style={{
+                  width: `${(rated / total) * 100}%`,
+                }}
+              />
+            </div>
+            <span className="ev-muted">
+              {rated}/{total} notés
+            </span>
+          </div>
+        </div>
 
-        {EVAL_THEMES.map((theme) => (
-          <div key={theme.id} className="mt-4">
-            <h4 className="font-display text-sm">
-              {theme.label}
-            </h4>
+        <div className="ev-eval-modal-body">
+          {EVAL_THEMES.map((theme) => {
+            const themeRated = theme.subcategories.every(
+              (s) => scores[s.id]
+            );
+            const avg = getThemeAverage(scores, theme);
 
-            <div
-              style={{
-                borderTop: '1px solid var(--line)',
-                marginTop: 4,
-              }}
-            >
-              {theme.subcategories.map((sub) => (
-                <div
-                  key={sub.id}
-                  className="flex items-center justify-between py-2"
-                  style={{
-                    borderBottom:
-                      '1px solid var(--line)',
-                  }}
-                >
-                  <span className="text-sm">
-                    {sub.label}
+            return (
+              <section
+                key={theme.id}
+                className={`ev-theme-block${themeRated ? ' done' : ''}`}
+              >
+                <div className="ev-theme-block-head">
+                  <h4>{theme.label}</h4>
+                  <span className="ev-theme-avg">
+                    {themeRated ? (
+                      <>
+                        <Check size={13} />
+                        {avg.toFixed(1)}
+                      </>
+                    ) : (
+                      '–'
+                    )}
                   </span>
+                </div>
 
-                  <StarPicker
-                    value={scores[sub.id] || 0}
-                    onChange={(v) =>
-                      setScore(sub.id, v)
-                    }
-                  />
+                {theme.subcategories.map((sub) => (
+                  <div key={sub.id} className="ev-sub-row">
+                    <span>{sub.label}</span>
+                    <StarPicker
+                      value={scores[sub.id] || 0}
+                      onChange={(v) =>
+                        setScore(sub.id, v)
+                      }
+                    />
+                  </div>
+                ))}
+              </section>
+            );
+          })}
+
+          <p className="ev-muted" style={{ marginTop: 4 }}>
+            1 = à travailler · 3 = acquis · 5 = excellent
+          </p>
+        </div>
+
+        <div className="ev-eval-modal-foot">
+          <span className="ev-muted">
+            {allRated
+              ? 'Tout est noté.'
+              : `Encore ${total - rated} critère${total - rated > 1 ? 's' : ''} à noter.`}
+          </span>
+
+          <div className="flex gap-2">
+            <button className="btn-secondary" onClick={onCancel}>
+              Annuler
+            </button>
+
+            <button
+              className="btn-primary"
+              onClick={submit}
+              disabled={busy || !allRated}
+            >
+              {busy ? 'Enregistrement…' : 'Enregistrer'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EvaluationsListView({
+  players,
+  evaluations,
+  onSelectPlayer,
+  onNewPlayer,
+}) {
+  const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] =
+    useState('all');
+  const [positionFilter, setPositionFilter] =
+    useState('all');
+
+  const latestByPlayer = useMemo(() => {
+    const map = {};
+
+    evaluations.forEach((e) => {
+      const current = map[e.playerId];
+
+      if (!current || e.createdAt > current.latest.createdAt) {
+        map[e.playerId] = {
+          latest: e,
+          count: (current?.count || 0) + 1,
+        };
+      } else {
+        current.count += 1;
+      }
+    });
+
+    return map;
+  }, [evaluations]);
+
+  const categories = useMemo(
+    () =>
+      PLAYER_CATEGORIES.filter((c) =>
+        players.some((p) => p.category === c)
+      ),
+    [players]
+  );
+
+  const filtered = players.filter((p) => {
+    const q = query.trim().toLowerCase();
+
+    if (
+      q &&
+      !`${p.firstName} ${p.lastName}`
+        .toLowerCase()
+        .includes(q)
+    )
+      return false;
+
+    if (
+      categoryFilter !== 'all' &&
+      p.category !== categoryFilter
+    )
+      return false;
+
+    if (
+      positionFilter !== 'all' &&
+      !(p.positions || []).includes(positionFilter)
+    )
+      return false;
+
+    return true;
+  });
+
+  const evaluated = players.filter(
+    (p) => latestByPlayer[p.id]
+  );
+
+  const teamAverage = evaluated.length
+    ? evaluated.reduce(
+        (s, p) =>
+          s +
+          getOverallAverage(
+            latestByPlayer[p.id].latest.scores
+          ),
+        0
+      ) / evaluated.length
+    : null;
+
+  return (
+    <div className="ev-page">
+      <div className="home-hero" style={{ marginBottom: 20 }}>
+        <div>
+          <p className="eyebrow">Suivi des joueurs</p>
+          <h1 className="font-display text-2xl">
+            Évaluations
+          </h1>
+        </div>
+
+        <button className="btn-primary" onClick={onNewPlayer}>
+          <Plus size={14} />
+          Nouveau joueur
+        </button>
+      </div>
+
+      <div className="ev-stats">
+        <div className="stat-card">
+          <p className="ev-stat-label">Joueurs</p>
+          <p className="ev-stat-value">{players.length}</p>
+        </div>
+        <div className="stat-card">
+          <p className="ev-stat-label">Évaluations</p>
+          <p className="ev-stat-value">
+            {evaluations.length}
+          </p>
+        </div>
+        <div className="stat-card">
+          <p className="ev-stat-label">Jamais évalués</p>
+          <p className="ev-stat-value">
+            {players.length - evaluated.length}
+          </p>
+        </div>
+        <div className="stat-card ev-stat-accent">
+          <p className="ev-stat-label">Moyenne du groupe</p>
+          <p className="ev-stat-value">
+            {teamAverage !== null
+              ? teamAverage.toFixed(1)
+              : '–'}
+            <small> / 5</small>
+          </p>
+        </div>
+      </div>
+
+      {players.length > 0 && (
+        <div className="ev-toolbar">
+          <div className="ev-search">
+            <Search size={15} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Rechercher un joueur"
+            />
+          </div>
+
+          <div className="ev-filter-chips">
+            <button
+              className={`ev-filter${categoryFilter === 'all' ? ' on' : ''}`}
+              onClick={() => setCategoryFilter('all')}
+            >
+              Toutes
+            </button>
+            {categories.map((c) => (
+              <button
+                key={c}
+                className={`ev-filter${categoryFilter === c ? ' on' : ''}`}
+                onClick={() => setCategoryFilter(c)}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="ev-pos-select"
+            value={positionFilter}
+            onChange={(e) =>
+              setPositionFilter(e.target.value)
+            }
+          >
+            <option value="all">Tous les postes</option>
+            {PLAYER_POSITIONS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.num} · {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {players.length === 0 ? (
+        <div className="panel ev-empty">
+          <Users size={28} />
+          <p>Aucun joueur pour l'instant.</p>
+          <button className="btn-primary" onClick={onNewPlayer}>
+            <Plus size={14} />
+            Ajouter un premier joueur
+          </button>
+        </div>
+      ) : filtered.length === 0 ? (
+        <p className="ev-muted" style={{ marginTop: 16 }}>
+          Aucun joueur ne correspond à ces filtres.
+        </p>
+      ) : (
+        <div className="ev-player-grid">
+          {filtered.map((player) => {
+            const info = latestByPlayer[player.id];
+            const overall = info
+              ? getOverallAverage(info.latest.scores)
+              : null;
+            const themes = info
+              ? getThemeAverages(info.latest.scores)
+              : null;
+
+            return (
+              <button
+                type="button"
+                key={player.id}
+                className="ev-player-card"
+                onClick={() => onSelectPlayer(player.id)}
+              >
+                <div className="ev-player-top">
+                  <div className="ev-avatar">
+                    {playerInitials(player)}
+                  </div>
+
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <p className="ev-player-name">
+                      {player.firstName} {player.lastName}
+                    </p>
+                    <p className="ev-muted">
+                      {[
+                        player.category,
+                        formatPlayerAge(player.age),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+
+                  <div
+                    className={`ev-score-badge ${overall !== null ? scoreTone(overall) : 'none'}`}
+                  >
+                    {overall !== null
+                      ? overall.toFixed(1)
+                      : '–'}
+                  </div>
+                </div>
+
+                <PositionChips
+                  positions={player.positions}
+                  small
+                />
+
+                {themes ? (
+                  <div
+                    className="ev-mini-themes"
+                    style={{
+                      gridTemplateColumns: `repeat(${themes.length}, 1fr)`,
+                    }}
+                  >
+                    {themes.map((t) => (
+                      <div key={t.id} title={`${t.label} : ${t.value.toFixed(1)}`}>
+                        <div className="ev-mini-bar">
+                          <div
+                            className={`ev-bar-fill ${scoreTone(t.value)}`}
+                            style={{
+                              height: `${(t.value / 5) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span>
+                          {THEME_SHORT_LABELS[t.id] ||
+                            t.label.slice(0, 4)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <p className="ev-player-foot">
+                  {info
+                    ? `${info.count} évaluation${info.count > 1 ? 's' : ''} · dernière le ${formatDateFR(info.latest.createdAt.slice(0, 10))}`
+                    : 'Pas encore évalué'}
+                  <ChevronRight size={14} />
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlayerEvaluationView({
+  player,
+  evaluations,
+  viewingEvaluation,
+  onBack,
+  onEdit,
+  onNewEvaluation,
+  onSelectEvaluation,
+  onDeletePlayer,
+  onDeleteEvaluation,
+}) {
+  const viewingIndex = viewingEvaluation
+    ? evaluations.findIndex(
+        (e) => e.id === viewingEvaluation.id
+      )
+    : -1;
+
+  const previous =
+    viewingIndex >= 0
+      ? evaluations[viewingIndex + 1] || null
+      : null;
+
+  const themes = viewingEvaluation
+    ? getThemeAverages(viewingEvaluation.scores)
+    : [];
+  const previousThemes = previous
+    ? getThemeAverages(previous.scores)
+    : null;
+
+  const overall = viewingEvaluation
+    ? getOverallAverage(viewingEvaluation.scores)
+    : null;
+  const previousOverall = previous
+    ? getOverallAverage(previous.scores)
+    : null;
+
+  const sortedThemes = [...themes].sort(
+    (a, b) => b.value - a.value
+  );
+  const strength = sortedThemes[0];
+  const weakness = sortedThemes[sortedThemes.length - 1];
+
+  return (
+    <div className="ev-page">
+      <button className="btn-secondary" onClick={onBack}>
+        <ChevronLeft size={14} />
+        Joueurs
+      </button>
+
+      <div className="panel ev-hero">
+        <div className="ev-avatar large">
+          {playerInitials(player)}
+        </div>
+
+        <div className="ev-hero-main">
+          <p className="eyebrow" style={{ fontSize: 11 }}>
+            {[player.category, formatPlayerAge(player.age)]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <h1 className="font-display text-2xl">
+            {player.firstName} {player.lastName}
+          </h1>
+
+          {player.positions?.length ? (
+            <PositionChips positions={player.positions} />
+          ) : (
+            <button className="link-btn" onClick={onEdit}>
+              + Ajouter ses postes
+            </button>
+          )}
+        </div>
+
+        <div className="ev-hero-actions">
+          <button className="btn-primary" onClick={onNewEvaluation}>
+            <Plus size={14} />
+            Nouvelle évaluation
+          </button>
+          <button
+            className="icon-btn"
+            title="Modifier le joueur"
+            onClick={onEdit}
+          >
+            <Pencil size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            title="Supprimer le joueur"
+            onClick={onDeletePlayer}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+
+      {!viewingEvaluation ? (
+        <div className="panel ev-empty">
+          <ClipboardList size={28} />
+          <p>Aucune évaluation pour l'instant.</p>
+          <button className="btn-primary" onClick={onNewEvaluation}>
+            <Plus size={14} />
+            Faire sa première évaluation
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="ev-detail-grid">
+            <div className="panel ev-radar-panel">
+              <div className="panel-head">
+                <h2 className="font-display">Profil</h2>
+                {previous && (
+                  <span className="ev-legend">
+                    <i className="ev-legend-dash" />
+                    Éval. précédente
+                  </span>
+                )}
+              </div>
+
+              <RadarChart
+                data={themes}
+                compare={previousThemes}
+              />
+
+              <div className="ev-overall">
+                <span
+                  className={`ev-overall-value ${scoreTone(overall)}`}
+                >
+                  {overall.toFixed(1)}
+                </span>
+                <span className="ev-muted">/ 5</span>
+                {previousOverall !== null &&
+                  Math.abs(overall - previousOverall) >=
+                    0.05 && (
+                    <span
+                      className={`ev-delta ${overall > previousOverall ? 'up' : 'down'}`}
+                    >
+                      {overall > previousOverall ? (
+                        <TrendingUp size={12} />
+                      ) : (
+                        <TrendingDown size={12} />
+                      )}
+                      {overall > previousOverall ? '+' : ''}
+                      {(overall - previousOverall).toFixed(1)}
+                    </span>
+                  )}
+              </div>
+              <p className="ev-muted" style={{ textAlign: 'center' }}>
+                Évalué par {viewingEvaluation.evaluatedBy} le{' '}
+                {formatDateFR(
+                  viewingEvaluation.createdAt.slice(0, 10)
+                )}
+              </p>
+
+              {themes.length > 1 &&
+                strength.value !== weakness.value && (
+                  <div className="ev-insights">
+                    <div>
+                      <span className="ev-stat-label">
+                        Point fort
+                      </span>
+                      <strong>{strength.label}</strong>
+                    </div>
+                    <div>
+                      <span className="ev-stat-label">
+                        À travailler
+                      </span>
+                      <strong>{weakness.label}</strong>
+                    </div>
+                  </div>
+                )}
+            </div>
+
+            <div className="panel">
+              <div className="panel-head">
+                <h2 className="font-display">Détail par thème</h2>
+              </div>
+
+              {EVAL_THEMES.map((theme, idx) => (
+                <div key={theme.id} className="ev-theme-detail">
+                  <div className="ev-theme-detail-head">
+                    <span>{theme.label}</span>
+                    <ScoreBar
+                      value={themes[idx].value}
+                      delta={
+                        previousThemes
+                          ? themes[idx].value -
+                            previousThemes[idx].value
+                          : null
+                      }
+                    />
+                  </div>
+
+                  <div className="ev-theme-subs">
+                    {theme.subcategories.map((sub) => {
+                      const v =
+                        viewingEvaluation.scores[sub.id] || 0;
+
+                      return (
+                        <div key={sub.id} className="ev-theme-sub">
+                          <span>{sub.label}</span>
+                          <span className="ev-dots">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <i
+                                key={n}
+                                className={n <= v ? `on ${scoreTone(v)}` : ''}
+                              />
+                            ))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
-        ))}
 
-        {!allRated && (
-          <p
-            className="text-xs mt-3"
-            style={{ color: 'var(--ink-light)' }}
-          >
-            Note chaque sous-catégorie pour
-            enregistrer l'évaluation.
-          </p>
-        )}
+          <div className="panel" style={{ marginTop: 16 }}>
+            <div className="panel-head">
+              <h2 className="font-display">Historique</h2>
+              <span className="ev-muted">
+                {evaluations.length} évaluation
+                {evaluations.length > 1 ? 's' : ''}
+              </span>
+            </div>
 
-        <div className="flex justify-end gap-2 mt-5">
-          <button className="btn-secondary" onClick={onCancel}>
-            Annuler
-          </button>
+            {evaluations.map((ev, i) => {
+              const score = getOverallAverage(ev.scores);
+              const before = evaluations[i + 1];
+              const delta = before
+                ? score - getOverallAverage(before.scores)
+                : null;
+              const active = viewingEvaluation.id === ev.id;
 
-          <button
-            className="btn-primary"
-            onClick={submit}
-            disabled={busy || !allRated}
-          >
-            {busy
-              ? 'Enregistrement…'
-              : "Enregistrer l'évaluation"}
-          </button>
-        </div>
-      </div>
+              return (
+                <div
+                  key={ev.id}
+                  className={`ev-history-row${active ? ' active' : ''}`}
+                  onClick={() => onSelectEvaluation(ev.id)}
+                >
+                  <div className="agenda-date" style={{ minWidth: 40 }}>
+                    <b>
+                      {new Date(ev.createdAt).getDate()}
+                    </b>
+                    <span>
+                      {new Date(ev.createdAt)
+                        .toLocaleDateString('fr-FR', {
+                          month: 'short',
+                        })
+                        .replace('.', '')}
+                    </span>
+                  </div>
+
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p className="text-sm font-medium">
+                      {formatDateFR(ev.createdAt.slice(0, 10))}
+                    </p>
+                    <p className="ev-muted">Par {ev.evaluatedBy}</p>
+                  </div>
+
+                  {delta !== null && Math.abs(delta) >= 0.05 && (
+                    <span className={`ev-delta ${delta > 0 ? 'up' : 'down'}`}>
+                      {delta > 0 ? '+' : ''}
+                      {delta.toFixed(1)}
+                    </span>
+                  )}
+
+                  <span className={`ev-score-badge small ${scoreTone(score)}`}>
+                    {score.toFixed(1)}
+                  </span>
+
+                  <button
+                    className="icon-btn"
+                    title="Supprimer cette évaluation"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteEvaluation(ev.id);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -10216,6 +11041,9 @@ export default function MeleeApp() {
             lastName: p.last_name,
             age: p.age,
             category: p.category,
+            positions: Array.isArray(p.positions)
+              ? p.positions
+              : [],
             createdBy: p.created_by || '',
             createdAt: p.created_at,
           })
@@ -13225,6 +14053,7 @@ export default function MeleeApp() {
             last_name: data.lastName,
             age: data.age,
             category: data.category,
+            positions: data.positions,
             created_by: session.displayName,
           });
 
@@ -13241,6 +14070,36 @@ export default function MeleeApp() {
 
       showToast(
         'Impossible de créer le joueur.'
+      );
+    }
+  }
+
+  async function updatePlayer(id, data) {
+    try {
+      const { error } =
+        await supabase
+          .from('players')
+          .update({
+            first_name: data.firstName,
+            last_name: data.lastName,
+            age: data.age,
+            category: data.category,
+            positions: data.positions,
+          })
+          .eq('id', id);
+
+      if (error) throw error;
+
+      await loadData();
+
+      setShowPlayerForm(false);
+
+      showToast('Joueur mis à jour.');
+    } catch (error) {
+      console.error(error);
+
+      showToast(
+        'Impossible de modifier le joueur.'
       );
     }
   }
@@ -14649,6 +15508,832 @@ export default function MeleeApp() {
         .melee-app .auth-card .modal-card {
           max-width:none !important;
           padding:28px;
+        }
+
+        /* ---------- Évaluations ---------- */
+
+        .melee-app .ev-muted {
+          font-size:12.5px;
+          color:var(--ink-light);
+          margin:0;
+        }
+
+        .melee-app .ev-stats {
+          display:grid;
+          grid-template-columns:repeat(4,minmax(0,1fr));
+          gap:12px;
+          margin-bottom:20px;
+        }
+
+        .melee-app .ev-stat-label {
+          display:block;
+          font-size:11px;
+          font-weight:600;
+          letter-spacing:.14em;
+          text-transform:uppercase;
+          color:var(--ink-light);
+          margin:0;
+        }
+
+        .melee-app .ev-stat-value {
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:34px;
+          line-height:1;
+          margin:10px 0 0;
+        }
+
+        .melee-app .ev-stat-value small {
+          font-size:15px;
+          font-weight:500;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-stat-accent {
+          background:var(--pitch-tint);
+          border-color:rgba(255,237,0,.35);
+        }
+
+        .melee-app .ev-stat-accent .ev-stat-value {
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-toolbar {
+          display:flex;
+          align-items:center;
+          gap:10px;
+          flex-wrap:wrap;
+          margin-bottom:16px;
+        }
+
+        .melee-app .ev-search {
+          display:flex;
+          align-items:center;
+          gap:8px;
+          flex:1 1 220px;
+          max-width:320px;
+          background:var(--white);
+          border:1px solid var(--line);
+          border-radius:9px;
+          padding:0 12px;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-search input {
+          border:none !important;
+          background:transparent !important;
+          padding:9px 0 !important;
+          box-shadow:none !important;
+          outline:none;
+          width:100%;
+        }
+
+        .melee-app .ev-filter-chips {
+          display:flex;
+          gap:6px;
+          flex-wrap:wrap;
+        }
+
+        .melee-app .ev-filter {
+          font-family:'Inter',sans-serif;
+          font-size:12.5px;
+          font-weight:600;
+          padding:7px 12px;
+          border-radius:999px;
+          border:1px solid var(--line);
+          background:var(--white);
+          color:var(--ink-light);
+          cursor:pointer;
+          transition:.15s;
+        }
+
+        .melee-app .ev-filter:hover {
+          color:var(--ink);
+        }
+
+        .melee-app .ev-filter.on {
+          background:var(--pitch);
+          border-color:var(--pitch);
+          color:var(--on-pitch);
+        }
+
+        .melee-app .ev-pos-select {
+          width:auto !important;
+          margin-left:auto;
+        }
+
+        .melee-app .ev-player-grid {
+          display:grid;
+          grid-template-columns:repeat(auto-fill,minmax(280px,1fr));
+          gap:14px;
+        }
+
+        .melee-app .ev-player-card {
+          text-align:left;
+          font-family:'Inter',sans-serif;
+          color:var(--ink);
+          background:var(--white);
+          border:1px solid var(--line);
+          border-radius:14px;
+          padding:18px;
+          display:flex;
+          flex-direction:column;
+          gap:14px;
+          cursor:pointer;
+          transition:.15s;
+        }
+
+        .melee-app .ev-player-card:hover {
+          transform:translateY(-2px);
+          border-color:rgba(255,237,0,.45);
+          box-shadow:0 10px 28px rgba(0,0,0,.45);
+        }
+
+        .melee-app .ev-player-top {
+          display:flex;
+          align-items:center;
+          gap:12px;
+        }
+
+        .melee-app .ev-player-name {
+          font-weight:600;
+          font-size:15px;
+          margin:0 0 2px;
+          white-space:nowrap;
+          overflow:hidden;
+          text-overflow:ellipsis;
+        }
+
+        .melee-app .ev-avatar {
+          width:42px;
+          height:42px;
+          flex-shrink:0;
+          border-radius:50%;
+          background:var(--chalk);
+          border:1.5px solid var(--pitch);
+          color:var(--pitch);
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:17px;
+          letter-spacing:.04em;
+        }
+
+        .melee-app .ev-avatar.large {
+          width:72px;
+          height:72px;
+          font-size:28px;
+          border-width:2px;
+        }
+
+        .melee-app .ev-score-badge {
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:22px;
+          min-width:52px;
+          height:42px;
+          padding:0 8px;
+          border-radius:10px;
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          background:var(--chalk);
+          color:var(--ink-light);
+          flex-shrink:0;
+        }
+
+        .melee-app .ev-score-badge.small {
+          font-size:17px;
+          min-width:44px;
+          height:32px;
+          border-radius:8px;
+        }
+
+        .melee-app .ev-score-badge.high {
+          background:var(--pitch);
+          color:var(--on-pitch);
+        }
+
+        .melee-app .ev-score-badge.mid {
+          background:var(--pitch-tint);
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-score-badge.low {
+          background:var(--red-tint);
+          color:var(--red);
+        }
+
+        .melee-app .ev-pos-list {
+          display:flex;
+          flex-wrap:wrap;
+          gap:6px;
+        }
+
+        .melee-app .ev-pos-chip {
+          display:inline-flex;
+          align-items:center;
+          gap:6px;
+          font-size:12.5px;
+          font-weight:600;
+          padding:4px 10px 4px 4px;
+          border-radius:999px;
+          background:var(--chalk);
+          border:1px solid var(--line);
+          color:var(--ink);
+        }
+
+        .melee-app .ev-pos-chip.small {
+          font-size:11.5px;
+          padding:3px 9px 3px 3px;
+        }
+
+        .melee-app .ev-pos-num {
+          display:inline-flex;
+          align-items:center;
+          justify-content:center;
+          min-width:22px;
+          height:20px;
+          padding:0 5px;
+          border-radius:999px;
+          background:var(--pitch);
+          color:var(--on-pitch);
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:12.5px;
+        }
+
+        .melee-app .ev-mini-themes {
+          display:grid;
+          gap:6px;
+        }
+
+        .melee-app .ev-mini-themes > div {
+          display:flex;
+          flex-direction:column;
+          align-items:center;
+          gap:5px;
+        }
+
+        .melee-app .ev-mini-themes span {
+          font-size:10px;
+          font-weight:600;
+          letter-spacing:.1em;
+          text-transform:uppercase;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-mini-bar {
+          width:100%;
+          height:34px;
+          border-radius:6px;
+          background:var(--chalk);
+          display:flex;
+          align-items:flex-end;
+          overflow:hidden;
+        }
+
+        .melee-app .ev-mini-bar .ev-bar-fill {
+          width:100%;
+          border-radius:0;
+        }
+
+        .melee-app .ev-player-foot {
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          gap:8px;
+          margin:0;
+          padding-top:12px;
+          border-top:1px solid var(--line);
+          font-size:12px;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-bar-row {
+          display:flex;
+          align-items:center;
+          gap:10px;
+          flex:1;
+        }
+
+        .melee-app .ev-bar {
+          flex:1;
+          height:8px;
+          border-radius:999px;
+          background:var(--chalk);
+          overflow:hidden;
+        }
+
+        .melee-app .ev-bar-fill {
+          height:100%;
+          border-radius:999px;
+          background:var(--ink-light);
+          transition:width .3s;
+        }
+
+        .melee-app .ev-bar-fill.high { background:var(--pitch); }
+        .melee-app .ev-bar-fill.mid { background:#C9BB2A; }
+        .melee-app .ev-bar-fill.low { background:var(--red); }
+
+        .melee-app .ev-bar-value {
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:18px;
+          width:30px;
+          text-align:right;
+        }
+
+        .melee-app .ev-delta {
+          display:inline-flex;
+          align-items:center;
+          gap:3px;
+          font-size:11.5px;
+          font-weight:700;
+          padding:2px 7px;
+          border-radius:999px;
+          white-space:nowrap;
+        }
+
+        .melee-app .ev-delta.up {
+          background:rgba(74,222,128,.12);
+          color:#6EE7A0;
+        }
+
+        .melee-app .ev-delta.down {
+          background:var(--red-tint);
+          color:var(--red);
+        }
+
+        .melee-app .ev-empty {
+          display:flex;
+          flex-direction:column;
+          align-items:center;
+          gap:12px;
+          padding:40px 24px;
+          text-align:center;
+          color:var(--ink-light);
+          margin-top:16px;
+        }
+
+        .melee-app .ev-empty p {
+          margin:0;
+        }
+
+        .melee-app .ev-hero {
+          display:flex;
+          align-items:center;
+          gap:20px;
+          margin-top:16px;
+          flex-wrap:wrap;
+          background:linear-gradient(120deg, var(--pitch-tint), var(--white) 55%);
+        }
+
+        .melee-app .ev-hero-main {
+          flex:1;
+          min-width:200px;
+          display:flex;
+          flex-direction:column;
+          gap:8px;
+        }
+
+        .melee-app .ev-hero-main h1 {
+          margin:0;
+        }
+
+        .melee-app .ev-hero-actions {
+          display:flex;
+          gap:8px;
+          align-items:center;
+        }
+
+        .melee-app .ev-detail-grid {
+          display:grid;
+          grid-template-columns:minmax(0,5fr) minmax(0,7fr);
+          gap:16px;
+          margin-top:16px;
+        }
+
+        .melee-app .ev-radar-panel {
+          display:flex;
+          flex-direction:column;
+          align-items:center;
+        }
+
+        .melee-app .ev-radar-panel .panel-head {
+          width:100%;
+        }
+
+        .melee-app .ev-legend {
+          display:inline-flex;
+          align-items:center;
+          gap:6px;
+          font-size:11.5px;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-legend-dash {
+          width:16px;
+          border-top:1.5px dashed var(--ink-light);
+        }
+
+        .melee-app .ev-overall {
+          display:flex;
+          align-items:baseline;
+          gap:6px;
+          margin-top:4px;
+        }
+
+        .melee-app .ev-overall-value {
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:48px;
+          line-height:1;
+        }
+
+        .melee-app .ev-overall-value.high { color:var(--pitch); }
+        .melee-app .ev-overall-value.low { color:var(--red); }
+
+        .melee-app .ev-insights {
+          display:grid;
+          grid-template-columns:1fr 1fr;
+          gap:10px;
+          width:100%;
+          margin-top:18px;
+        }
+
+        .melee-app .ev-insights > div {
+          background:var(--chalk);
+          border-radius:10px;
+          padding:10px 12px;
+          display:flex;
+          flex-direction:column;
+          gap:4px;
+        }
+
+        .melee-app .ev-insights strong {
+          font-size:14px;
+        }
+
+        .melee-app .ev-theme-detail {
+          padding:12px 0;
+          border-bottom:1px solid var(--line);
+        }
+
+        .melee-app .ev-theme-detail:last-child {
+          border-bottom:none;
+        }
+
+        .melee-app .ev-theme-detail-head {
+          display:flex;
+          align-items:center;
+          gap:14px;
+        }
+
+        .melee-app .ev-theme-detail-head > span:first-child {
+          width:130px;
+          flex-shrink:0;
+          font-weight:600;
+          font-size:14px;
+        }
+
+        .melee-app .ev-theme-subs {
+          display:grid;
+          grid-template-columns:1fr 1fr;
+          gap:6px 18px;
+          margin-top:10px;
+        }
+
+        .melee-app .ev-theme-sub {
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          gap:8px;
+          font-size:12.5px;
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-dots {
+          display:inline-flex;
+          gap:3px;
+          flex-shrink:0;
+        }
+
+        .melee-app .ev-dots i {
+          width:7px;
+          height:7px;
+          border-radius:50%;
+          background:var(--line);
+        }
+
+        .melee-app .ev-dots i.on { background:var(--ink-light); }
+        .melee-app .ev-dots i.on.high { background:var(--pitch); }
+        .melee-app .ev-dots i.on.mid { background:#C9BB2A; }
+        .melee-app .ev-dots i.on.low { background:var(--red); }
+
+        .melee-app .ev-history-row {
+          display:flex;
+          align-items:center;
+          gap:12px;
+          padding:10px;
+          margin:0 -10px;
+          border-radius:10px;
+          cursor:pointer;
+          transition:background .15s;
+        }
+
+        .melee-app .ev-history-row + .ev-history-row {
+          border-top:1px solid var(--line);
+        }
+
+        .melee-app .ev-history-row:hover {
+          background:var(--chalk);
+        }
+
+        .melee-app .ev-history-row.active {
+          background:var(--pitch-tint);
+          box-shadow:inset 3px 0 0 var(--pitch);
+        }
+
+        .melee-app .ev-history-row p {
+          margin:0;
+        }
+
+        .melee-app .ev-form {
+          display:flex;
+          flex-direction:column;
+          gap:18px;
+          margin-top:16px;
+        }
+
+        .melee-app .ev-form-grid {
+          display:grid;
+          grid-template-columns:1fr 1fr;
+          gap:12px;
+        }
+
+        .melee-app .ev-form-label-row {
+          display:flex;
+          align-items:baseline;
+          justify-content:space-between;
+          gap:8px;
+          margin-bottom:8px;
+        }
+
+        .melee-app .ev-pos-group + .ev-pos-group {
+          margin-top:10px;
+        }
+
+        .melee-app .ev-pos-group-title {
+          font-size:10.5px;
+          font-weight:600;
+          letter-spacing:.16em;
+          text-transform:uppercase;
+          color:var(--ink-light);
+          margin:0 0 6px;
+        }
+
+        .melee-app .ev-pos-picker {
+          display:flex;
+          flex-wrap:wrap;
+          gap:6px;
+        }
+
+        .melee-app .ev-pos-option {
+          display:inline-flex;
+          align-items:center;
+          gap:7px;
+          font-family:'Inter',sans-serif;
+          font-size:13px;
+          font-weight:500;
+          padding:5px 11px 5px 5px;
+          min-height:34px;
+          border-radius:999px;
+          border:1px solid var(--line);
+          background:var(--chalk);
+          color:var(--ink);
+          cursor:pointer;
+          transition:.15s;
+        }
+
+        .melee-app .ev-pos-option .ev-pos-num {
+          background:var(--line);
+          color:var(--ink-light);
+        }
+
+        .melee-app .ev-pos-option:hover {
+          border-color:rgba(255,237,0,.45);
+        }
+
+        .melee-app .ev-pos-option.on {
+          background:var(--pitch-tint);
+          border-color:var(--pitch);
+          color:var(--pitch);
+          font-weight:600;
+        }
+
+        .melee-app .ev-pos-option.on .ev-pos-num {
+          background:var(--pitch);
+          color:var(--on-pitch);
+        }
+
+        .melee-app .ev-eval-modal {
+          max-width:620px !important;
+          max-height:90vh;
+          padding:0 !important;
+          display:flex;
+          flex-direction:column;
+          overflow:hidden;
+        }
+
+        .melee-app .ev-eval-modal-head {
+          position:relative;
+          padding:22px 24px 16px;
+          border-bottom:1px solid var(--line);
+        }
+
+        .melee-app .ev-eval-modal-head h3 {
+          margin:2px 0 0;
+        }
+
+        .melee-app .ev-progress-row {
+          display:flex;
+          align-items:center;
+          gap:12px;
+          margin-top:14px;
+        }
+
+        .melee-app .ev-eval-modal-body {
+          padding:16px 24px;
+          overflow-y:auto;
+          display:flex;
+          flex-direction:column;
+          gap:12px;
+        }
+
+        .melee-app .ev-eval-modal-foot {
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          gap:12px;
+          flex-wrap:wrap;
+          padding:14px 24px;
+          border-top:1px solid var(--line);
+          background:var(--bg);
+        }
+
+        .melee-app .ev-theme-block {
+          border:1px solid var(--line);
+          border-radius:12px;
+          padding:4px 14px;
+          transition:border-color .15s;
+        }
+
+        .melee-app .ev-theme-block.done {
+          border-color:rgba(255,237,0,.35);
+        }
+
+        .melee-app .ev-theme-block-head {
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          padding:10px 0 6px;
+        }
+
+        .melee-app .ev-theme-block-head h4 {
+          margin:0;
+          font-family:'Barlow Condensed',sans-serif;
+          font-size:17px;
+          font-weight:700;
+          letter-spacing:.06em;
+          text-transform:uppercase;
+        }
+
+        .melee-app .ev-theme-avg {
+          display:inline-flex;
+          align-items:center;
+          gap:4px;
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:17px;
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-sub-row {
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          gap:12px;
+          padding:8px 0;
+          border-top:1px solid var(--line);
+          font-size:13.5px;
+        }
+
+        .melee-app .ev-rating {
+          display:flex;
+          gap:4px;
+          flex-shrink:0;
+        }
+
+        .melee-app .ev-rating-btn {
+          width:32px;
+          height:32px;
+          border-radius:8px;
+          border:1px solid var(--line);
+          background:var(--chalk);
+          color:var(--ink-light);
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:16px;
+          cursor:pointer;
+          transition:.12s;
+        }
+
+        .melee-app .ev-rating-btn:hover {
+          border-color:var(--pitch);
+          color:var(--ink);
+        }
+
+        .melee-app .ev-rating-btn.on {
+          background:var(--pitch-tint);
+          border-color:rgba(255,237,0,.5);
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-rating-btn.current {
+          background:var(--pitch);
+          border-color:var(--pitch);
+          color:var(--on-pitch);
+        }
+
+        @media (max-width: 900px) {
+          .melee-app .ev-detail-grid {
+            grid-template-columns:1fr;
+          }
+        }
+
+        @media (max-width: 640px) {
+          .melee-app .ev-stats {
+            grid-template-columns:repeat(2,minmax(0,1fr));
+          }
+
+          .melee-app .ev-stat-value {
+            font-size:28px;
+          }
+
+          .melee-app .ev-pos-select {
+            margin-left:0;
+            flex:1;
+          }
+
+          .melee-app .ev-search {
+            max-width:none;
+          }
+
+          .melee-app .ev-hero {
+            gap:14px;
+          }
+
+          .melee-app .ev-hero-actions {
+            width:100%;
+          }
+
+          .melee-app .ev-hero-actions .btn-primary {
+            flex:1;
+          }
+
+          .melee-app .ev-theme-subs,
+          .melee-app .ev-form-grid {
+            grid-template-columns:1fr;
+          }
+
+          .melee-app .ev-theme-detail-head > span:first-child {
+            width:96px;
+          }
+
+          .melee-app .ev-sub-row {
+            flex-direction:column;
+            align-items:flex-start;
+            gap:6px;
+          }
+
+          .melee-app .ev-rating {
+            width:100%;
+          }
+
+          .melee-app .ev-rating-btn {
+            flex:1;
+            height:36px;
+          }
+
+          .melee-app .ev-eval-modal-head,
+          .melee-app .ev-eval-modal-body,
+          .melee-app .ev-eval-modal-foot {
+            padding-left:16px;
+            padding-right:16px;
+          }
         }
 
         /* ---------- Accueil ---------- */
@@ -18190,356 +19875,58 @@ export default function MeleeApp() {
 
             {activeTab === 'evaluations' &&
               !selectedPlayer && (
-                <div>
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <h1 className="font-display text-2xl">
-                      Évaluations
-                    </h1>
-
-                    <button
-                      className="btn-primary"
-                      onClick={() =>
-                        setShowPlayerForm(true)
-                      }
-                    >
-                      <Plus size={14} />
-                      Nouveau joueur
-                    </button>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  {players.length === 0 ? (
-                    <p
-                      className="text-sm"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucun joueur pour l'instant.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {players.map((player) => {
-                        const playerEvals =
-                          evaluations.filter(
-                            (e) =>
-                              e.playerId ===
-                              player.id
-                          );
-
-                        const latest = [
-                          ...playerEvals,
-                        ].sort((a, b) =>
-                          b.createdAt.localeCompare(
-                            a.createdAt
-                          )
-                        )[0];
-
-                        const overall = latest
-                          ? getOverallAverage(
-                              latest.scores
-                            )
-                          : null;
-
-                        return (
-                          <div
-                            key={player.id}
-                            className="card"
-                            onClick={() =>
-                              setSelectedPlayerId(
-                                player.id
-                              )
-                            }
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="font-display text-lg">
-                                {player.firstName}{' '}
-                                {player.lastName}
-                              </h3>
-
-                              <span
-                                className="pill"
-                                style={{
-                                  background:
-                                    'var(--chalk)',
-                                  color: 'var(--ink)',
-                                }}
-                              >
-                                {player.category}
-                              </span>
-                            </div>
-
-                            <p
-                              className="text-xs mt-1"
-                              style={{
-                                color:
-                                  'var(--ink-light)',
-                              }}
-                            >
-                              {player.age
-                                ? `${player.age} ans · `
-                                : ''}
-                              {playerEvals.length}{' '}
-                              évaluation
-                              {playerEvals.length > 1
-                                ? 's'
-                                : ''}
-                            </p>
-
-                            {overall !== null && (
-                              <p
-                                className="score mt-3"
-                                style={{
-                                  color:
-                                    'var(--pitch-dark)',
-                                }}
-                              >
-                                {overall.toFixed(1)}
-                                <span
-                                  style={{
-                                    color:
-                                      'var(--ink-light)',
-                                    fontWeight: 400,
-                                    fontSize: 14,
-                                  }}
-                                >
-                                  {' '}
-                                  / 5
-                                </span>
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <EvaluationsListView
+                  players={players}
+                  evaluations={evaluations}
+                  onSelectPlayer={setSelectedPlayerId}
+                  onNewPlayer={() =>
+                    setShowPlayerForm(true)
+                  }
+                />
               )}
 
             {activeTab === 'evaluations' &&
               selectedPlayer && (
-                <div>
-                  <button
-                    className="btn-secondary"
-                    onClick={() =>
-                      setSelectedPlayerId(null)
-                    }
-                  >
-                    <ChevronLeft size={14} />
-                    Joueurs
-                  </button>
+                <PlayerEvaluationView
+                  player={selectedPlayer}
+                  evaluations={playerEvaluations}
+                  viewingEvaluation={viewingEvaluation}
+                  onBack={() =>
+                    setSelectedPlayerId(null)
+                  }
+                  onEdit={() =>
+                    setShowPlayerForm(selectedPlayer)
+                  }
+                  onNewEvaluation={() =>
+                    setShowEvaluationForm(true)
+                  }
+                  onSelectEvaluation={
+                    setViewingEvaluationId
+                  }
+                  onDeletePlayer={() =>
+                    setConfirmState({
+                      message: `Supprimer ${selectedPlayer.firstName} ${selectedPlayer.lastName} et toutes ses évaluations ?`,
+                      onConfirm: async () => {
+                        await deletePlayer(
+                          selectedPlayer.id
+                        );
 
-                  <div className="flex items-start justify-between mt-4 flex-wrap gap-2">
-                    <div>
-                      <h1 className="font-display text-2xl">
-                        {selectedPlayer.firstName}{' '}
-                        {selectedPlayer.lastName}
-                      </h1>
+                        setConfirmState(null);
+                      },
+                    })
+                  }
+                  onDeleteEvaluation={(id) =>
+                    setConfirmState({
+                      message:
+                        'Supprimer cette évaluation ?',
+                      onConfirm: async () => {
+                        await deleteEvaluation(id);
 
-                      <p
-                        className="text-sm mt-1"
-                        style={{
-                          color: 'var(--ink-light)',
-                        }}
-                      >
-                        {selectedPlayer.category}
-                        {selectedPlayer.age
-                          ? ` · ${selectedPlayer.age} ans`
-                          : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="btn-primary"
-                        onClick={() =>
-                          setShowEvaluationForm(
-                            true
-                          )
-                        }
-                      >
-                        <Plus size={14} />
-                        Nouvelle évaluation
-                      </button>
-
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setConfirmState({
-                            message: `Supprimer ${selectedPlayer.firstName} ${selectedPlayer.lastName} et toutes ses évaluations ?`,
-                            onConfirm:
-                              async () => {
-                                await deletePlayer(
-                                  selectedPlayer.id
-                                );
-
-                                setConfirmState(
-                                  null
-                                );
-                              },
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  {playerEvaluations.length === 0 ? (
-                    <p
-                      className="text-sm"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucune évaluation pour
-                      l'instant.
-                    </p>
-                  ) : (
-                    <>
-                      <div className="flex flex-col items-center">
-                        <RadarChart
-                          data={getThemeAverages(
-                            viewingEvaluation.scores
-                          )}
-                        />
-
-                        <p
-                          className="score"
-                          style={{
-                            color:
-                              'var(--pitch-dark)',
-                          }}
-                        >
-                          {getOverallAverage(
-                            viewingEvaluation.scores
-                          ).toFixed(1)}
-                          <span
-                            style={{
-                              color:
-                                'var(--ink-light)',
-                              fontWeight: 400,
-                              fontSize: 14,
-                            }}
-                          >
-                            {' '}
-                            / 5
-                          </span>
-                        </p>
-
-                        <p
-                          className="text-xs"
-                          style={{
-                            color: 'var(--ink-light)',
-                          }}
-                        >
-                          Évalué par{' '}
-                          {
-                            viewingEvaluation.evaluatedBy
-                          }{' '}
-                          le{' '}
-                          {formatDateFR(
-                            viewingEvaluation.createdAt.slice(
-                              0,
-                              10
-                            )
-                          )}
-                        </p>
-                      </div>
-
-                      <h2 className="font-display text-lg mt-6">
-                        Historique
-                      </h2>
-
-                      {playerEvaluations.map(
-                        (ev) => (
-                          <div
-                            key={ev.id}
-                            className="flex items-center justify-between py-2"
-                            style={{
-                              borderBottom:
-                                '1px solid var(--line)',
-                              cursor: 'pointer',
-                              background:
-                                viewingEvaluation.id ===
-                                ev.id
-                                  ? 'var(--pitch-tint)'
-                                  : 'transparent',
-                            }}
-                            onClick={() =>
-                              setViewingEvaluationId(
-                                ev.id
-                              )
-                            }
-                          >
-                            <div>
-                              <p className="text-sm font-medium">
-                                {formatDateFR(
-                                  ev.createdAt.slice(
-                                    0,
-                                    10
-                                  )
-                                )}
-                              </p>
-
-                              <p
-                                className="text-xs"
-                                style={{
-                                  color:
-                                    'var(--ink-light)',
-                                }}
-                              >
-                                Par {ev.evaluatedBy}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="score"
-                                style={{
-                                  fontSize: 16,
-                                  color:
-                                    'var(--pitch-dark)',
-                                }}
-                              >
-                                {getOverallAverage(
-                                  ev.scores
-                                ).toFixed(1)}
-                              </span>
-
-                              <button
-                                className="icon-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-
-                                  setConfirmState({
-                                    message:
-                                      'Supprimer cette évaluation ?',
-                                    onConfirm:
-                                      async () => {
-                                        await deleteEvaluation(
-                                          ev.id
-                                        );
-
-                                        setConfirmState(
-                                          null
-                                        );
-                                      },
-                                  });
-                                }}
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </div>
-                          </div>
-                        )
-                      )}
-                    </>
-                  )}
-                </div>
+                        setConfirmState(null);
+                      },
+                    })
+                  }
+                />
               )}
 
             {/* FINANCE */}
@@ -21866,7 +23253,19 @@ export default function MeleeApp() {
 
       {showPlayerForm && (
         <PlayerFormModal
-          onSubmit={createPlayer}
+          initial={
+            showPlayerForm === true
+              ? null
+              : showPlayerForm
+          }
+          onSubmit={(data) =>
+            showPlayerForm === true
+              ? createPlayer(data)
+              : updatePlayer(
+                  showPlayerForm.id,
+                  data
+                )
+          }
           onCancel={() =>
             setShowPlayerForm(false)
           }
