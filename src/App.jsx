@@ -316,6 +316,32 @@ const EVAL_THEMES = [
       },
     ],
   },
+  {
+    id: 'valeurs',
+    label: 'Valeurs du rugby',
+    subcategories: [
+      {
+        id: 'val_emotions',
+        label: 'Je maîtrise mes émotions',
+      },
+      {
+        id: 'val_groupe',
+        label: 'Je suis acteur de la vie de groupe (autonomie)',
+      },
+      {
+        id: 'val_assiduite',
+        label: 'Je suis assidu(e) aux matchs et aux entraînements',
+      },
+      {
+        id: 'val_affaires',
+        label: 'Je prends soin de mes affaires',
+      },
+      {
+        id: 'val_rangement',
+        label: "J'aide au rangement du matériel",
+      },
+    ],
+  },
 ];
 
 /* =========================================================
@@ -1329,10 +1355,12 @@ function isOnline(user) {
   );
 }
 
+// Seuls les critères notés comptent : une évaluation faite avant l'ajout
+// d'un critère ou d'un thème garde sa moyenne d'origine.
 function getThemeAverage(scores, theme) {
-  const values = theme.subcategories.map(
-    (sub) => scores[sub.id] || 0
-  );
+  const values = theme.subcategories
+    .map((sub) => scores[sub.id] || 0)
+    .filter((v) => v > 0);
 
   const sum = values.reduce((a, b) => a + b, 0);
 
@@ -1348,7 +1376,9 @@ function getThemeAverages(scores) {
 }
 
 function getOverallAverage(scores) {
-  const averages = getThemeAverages(scores);
+  const averages = getThemeAverages(scores).filter(
+    (t) => t.value > 0
+  );
 
   const sum = averages.reduce(
     (a, t) => a + t.value,
@@ -5296,6 +5326,7 @@ const THEME_SHORT_LABELS = {
   posture: 'Post.',
   attaque: 'Att.',
   cognitif: 'Cogn.',
+  valeurs: 'Val.',
 };
 
 function getPosition(id) {
@@ -5329,6 +5360,24 @@ function formatPlayerAge(age) {
   if (!text) return '';
 
   return /^\d+$/.test(text) ? `${text} ans` : text;
+}
+
+function formatMeasure(value, unit) {
+  if (value === null || value === undefined || value === '')
+    return '';
+
+  return `${String(value).replace('.', ',')} ${unit}`;
+}
+
+function playerMeta(player) {
+  return [
+    player.category,
+    formatPlayerAge(player.age),
+    formatMeasure(player.heightCm, 'cm'),
+    formatMeasure(player.weightKg, 'kg'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function playerInitials(player) {
@@ -5563,6 +5612,14 @@ function ScoreBar({ value, delta = null }) {
   );
 }
 
+function parseMeasure(text) {
+  const value = Number(String(text).replace(',', '.').trim());
+
+  return String(text).trim() && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
 function PlayerFormModal({
   initial = null,
   onSubmit,
@@ -5584,6 +5641,12 @@ function PlayerFormModal({
   );
   const [positions, setPositions] = useState(
     initial?.positions || []
+  );
+  const [heightCm, setHeightCm] = useState(
+    initial?.heightCm != null ? String(initial.heightCm) : ''
+  );
+  const [weightKg, setWeightKg] = useState(
+    initial?.weightKg != null ? String(initial.weightKg) : ''
   );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -5612,6 +5675,8 @@ function PlayerFormModal({
       age: age.trim() || null,
       category,
       positions: sortPositions(positions),
+      heightCm: parseMeasure(heightCm),
+      weightKg: parseMeasure(weightKg),
     });
 
     setBusy(false);
@@ -5691,6 +5756,36 @@ function PlayerFormModal({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label>Taille (cm)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={heightCm}
+                placeholder="ex. 145"
+                onChange={(e) =>
+                  setHeightCm(e.target.value)
+                }
+              />
+            </div>
+
+            <div>
+              <label>Poids (kg)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={weightKg}
+                placeholder="ex. 38,5"
+                onChange={(e) =>
+                  setWeightKg(e.target.value)
+                }
+              />
             </div>
           </div>
 
@@ -5827,9 +5922,7 @@ function EvaluationFormModal({
             {player.firstName} {player.lastName}
           </h3>
           <p className="ev-muted" style={{ marginTop: 2 }}>
-            {[player.category, formatPlayerAge(player.age)]
-              .filter(Boolean)
-              .join(' · ')}
+            {playerMeta(player)}
           </p>
 
           <div className="ev-progress-row">
@@ -6130,12 +6223,7 @@ function EvaluationsListView({
                       {player.firstName} {player.lastName}
                     </p>
                     <p className="ev-muted">
-                      {[
-                        player.category,
-                        formatPlayerAge(player.age),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      {playerMeta(player)}
                     </p>
                   </div>
 
@@ -6230,7 +6318,7 @@ function PlayerEvaluationView({
     ? getOverallAverage(previous.scores)
     : null;
 
-  const sortedThemes = [...themes].sort(
+  const sortedThemes = themes.filter((t) => t.value > 0).sort(
     (a, b) => b.value - a.value
   );
   const strength = sortedThemes[0];
@@ -6250,9 +6338,7 @@ function PlayerEvaluationView({
 
         <div className="ev-hero-main">
           <p className="eyebrow" style={{ fontSize: 11 }}>
-            {[player.category, formatPlayerAge(player.age)]
-              .filter(Boolean)
-              .join(' · ')}
+            {playerMeta(player)}
           </p>
           <h1 className="font-display text-2xl">
             {player.firstName} {player.lastName}
@@ -6347,7 +6433,7 @@ function PlayerEvaluationView({
                 )}
               </p>
 
-              {themes.length > 1 &&
+              {sortedThemes.length > 1 &&
                 strength.value !== weakness.value && (
                   <div className="ev-insights">
                     <div>
@@ -6378,7 +6464,9 @@ function PlayerEvaluationView({
                     <ScoreBar
                       value={themes[idx].value}
                       delta={
-                        previousThemes
+                        previousThemes &&
+                        previousThemes[idx].value > 0 &&
+                        themes[idx].value > 0
                           ? themes[idx].value -
                             previousThemes[idx].value
                           : null
@@ -11044,6 +11132,8 @@ export default function MeleeApp() {
             positions: Array.isArray(p.positions)
               ? p.positions
               : [],
+            heightCm: p.height_cm ?? null,
+            weightKg: p.weight_kg ?? null,
             createdBy: p.created_by || '',
             createdAt: p.created_at,
           })
@@ -14054,6 +14144,8 @@ export default function MeleeApp() {
             age: data.age,
             category: data.category,
             positions: data.positions,
+            height_cm: data.heightCm,
+            weight_kg: data.weightKg,
             created_by: session.displayName,
           });
 
@@ -14085,6 +14177,8 @@ export default function MeleeApp() {
             age: data.age,
             category: data.category,
             positions: data.positions,
+            height_cm: data.heightCm,
+            weight_kg: data.weightKg,
           })
           .eq('id', id);
 
