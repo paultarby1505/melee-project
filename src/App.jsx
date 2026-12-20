@@ -317,6 +317,17 @@ const EVAL_THEMES = [
     ],
   },
   {
+    id: 'plaquage',
+    label: 'Plaquage',
+    subcategories: [
+      { id: 'plaq_positionnement', label: 'Positionnement' },
+      { id: 'plaq_jambe_forte', label: 'Jambe forte' },
+      { id: 'plaq_impact', label: 'Impact' },
+      { id: 'plaq_securite', label: 'Sécurité' },
+      { id: 'plaq_serrage', label: 'Serrage de bras' },
+    ],
+  },
+  {
     id: 'valeurs',
     label: 'Valeurs du rugby',
     subcategories: [
@@ -5326,6 +5337,7 @@ const THEME_SHORT_LABELS = {
   posture: 'Post.',
   attaque: 'Att.',
   cognitif: 'Cogn.',
+  plaquage: 'Plaq.',
   valeurs: 'Val.',
 };
 
