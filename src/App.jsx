@@ -3212,111 +3212,196 @@ function TaskCanvasPickerModal({
   );
 }
 
-function SchoolFormModal({
-  initial,
-  onSubmit,
-  onCancel,
-}) {
-  const [name, setName] = useState(
-    initial?.name || ''
+/* =========================================================
+   SCOLAIRE : aides d'affichage
+========================================================= */
+
+const SCOLAIRE_CYCLE_LENGTH = 6;
+
+function formatDateLongFR(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const day = DAYS_FULL_FR[new Date(y, m - 1, d).getDay()];
+  return `${capitalizeFirst(day)} ${d} ${MONTHS_FR[m - 1]}`;
+}
+
+function addMinutesToTime(time, minutes) {
+  const start = parseTimeToMinutes(time);
+  if (start == null) return '';
+  const total = start + (minutes || 0);
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(
+    total % 60
+  ).padStart(2, '0')}`;
+}
+
+function daysBetweenISO(fromIso, toIso) {
+  const [y1, m1, d1] = fromIso.split('-').map(Number);
+  const [y2, m2, d2] = toIso.split('-').map(Number);
+  return Math.round(
+    (new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 86400000
   );
+}
 
-  const [error, setError] = useState('');
+function sortSchoolSessions(sessions) {
+  return [...sessions].sort((a, b) =>
+    (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))
+  );
+}
 
-  function submit() {
-    if (!name.trim()) {
-      setError('Le nom est obligatoire.');
-      return;
-    }
+function sortSchoolExercises(exercises) {
+  return [...exercises].sort((a, b) => {
+    const pa = a.position ?? Number.MAX_SAFE_INTEGER;
+    const pb = b.position ?? Number.MAX_SAFE_INTEGER;
+    if (pa !== pb) return pa - pb;
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+}
 
-    onSubmit(name.trim());
+// État d'une séance dans le cycle : faite, prochaine, programmée.
+function schoolSessionState(session, nextSessionId, today) {
+  if (session.id === nextSessionId) return 'next';
+  if (session.date < today) return 'done';
+  return 'planned';
+}
+
+function conventionBadge(school) {
+  const today = todayISO();
+  const expired =
+    school.conventionStatus === 'expiree' ||
+    (school.conventionStatus === 'signee' &&
+      school.conventionValidUntil &&
+      school.conventionValidUntil < today);
+
+  if (expired) return { label: 'Convention expirée', tone: 'red' };
+  if (school.conventionStatus === 'signee')
+    return { label: 'Convention signée', tone: 'ok' };
+  if (school.conventionStatus === 'envoyee')
+    return { label: 'Convention à signer', tone: 'warn' };
+  return { label: 'Pas de convention', tone: 'muted' };
+}
+
+function conventionAlert(school) {
+  const badge = conventionBadge(school);
+  if (badge.tone === 'red') {
+    return `Convention ${school.name} expirée : à renouveler`;
   }
+  if (school.conventionStatus === 'envoyee') {
+    return school.conventionSentOn
+      ? `Convention ${school.name} envoyée le ${formatDateFR(
+          school.conventionSentOn
+        )}, pas encore revenue signée`
+      : `Convention ${school.name} envoyée, pas encore revenue signée`;
+  }
+  if (school.conventionStatus === 'aucune') {
+    return `Convention ${school.name} pas encore envoyée`;
+  }
+  return null;
+}
 
+function formatFileSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+}
+
+function plural(n, word, pluralWord) {
+  return `${n} ${n > 1 ? pluralWord || `${word}s` : word}`;
+}
+
+const MONTHS_SHORT_FR = [
+  'janv.', 'févr.', 'mars', 'avril', 'mai', 'juin',
+  'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.',
+];
+
+function formatDateMonthFR(iso) {
+  if (!iso) return '';
+  const [, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS_SHORT_FR[m - 1]}`;
+}
+
+const CONVENTION_STATUSES = [
+  { id: 'aucune', label: 'Pas encore envoyée' },
+  { id: 'envoyee', label: 'Envoyée, en attente de signature' },
+  { id: 'signee', label: 'Signée' },
+  { id: 'expiree', label: 'Expirée, à renouveler' },
+];
+
+const SCHOOL_DOC_KINDS = [
+  { id: 'convention', label: 'Convention' },
+  { id: 'projet', label: 'Projet pédagogique' },
+  { id: 'planning', label: 'Planning' },
+  { id: 'eleves', label: 'Liste élèves' },
+  { id: 'autorisation', label: 'Autorisation' },
+  { id: 'assurance', label: 'Assurance' },
+  { id: 'bilan', label: 'Bilan' },
+  { id: 'autre', label: 'Autre' },
+];
+
+const SCHOOL_DOC_DIRECTIONS = [
+  { id: 'envoye', label: "Envoyé à l'école" },
+  { id: 'recu', label: "Reçu de l'école" },
+  { id: 'interne', label: 'Interne au club' },
+];
+
+function ScolaireModalShell({ title, onCancel, children, footer, wide }) {
   return (
     <div className="modal-overlay" onClick={onCancel}>
       <div
         className="modal-card"
+        style={wide ? { maxWidth: 560 } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
         <button
           className="icon-btn"
           style={{ position: 'absolute', top: 14, right: 14 }}
           onClick={onCancel}
+          aria-label="Fermer"
         >
           <X size={14} />
         </button>
 
-        <h3 className="font-display text-lg">
-          {initial
-            ? "Renommer l'école"
-            : 'Nouvelle école'}
-        </h3>
+        <h3 className="font-display text-lg">{title}</h3>
 
-        <div className="mt-4">
-          <label>Nom de l'école</label>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoFocus
-            placeholder="Ex. École Jean Jaurès"
-            onKeyDown={(e) =>
-              e.key === 'Enter' && submit()
-            }
-          />
-
-          {error && (
-            <p
-              className="text-xs mt-1"
-              style={{ color: 'var(--red)' }}
-            >
-              {error}
-            </p>
-          )}
+        <div
+          className="mt-4"
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          {children}
         </div>
 
-        <div className="flex justify-end gap-2 mt-5">
-          <button className="btn-secondary" onClick={onCancel}>
-            Annuler
-          </button>
-
-          <button className="btn-primary" onClick={submit}>
-            {initial ? 'Renommer' : 'Créer'}
-          </button>
-        </div>
+        <div className="flex justify-end gap-2 mt-5">{footer}</div>
       </div>
     </div>
   );
 }
 
-function ClassFormModal({
-  initial,
-  onSubmit,
-  onCancel,
-}) {
-  const [name, setName] = useState(
-    initial?.name || ''
-  );
+function ScolaireFormError({ error }) {
+  if (!error) return null;
 
-  const [headcount, setHeadcount] = useState(
-    initial?.headcount != null
-      ? String(initial.headcount)
-      : ''
+  return (
+    <p className="text-xs" style={{ color: 'var(--red)' }}>
+      {error}
+    </p>
   );
+}
 
-  const [dayOfWeek, setDayOfWeek] = useState(
-    initial?.dayOfWeek || ''
+function SchoolFormModal({ initial, onSubmit, onCancel }) {
+  const [name, setName] = useState(initial?.name || '');
+  const [kind, setKind] = useState(initial?.kind || '');
+  const [address, setAddress] = useState(initial?.address || '');
+  const [contacts, setContacts] = useState(initial?.contacts || '');
+  const [conventionStatus, setConventionStatus] = useState(
+    initial?.conventionStatus || 'aucune'
   );
-
-  const [time, setTime] = useState(
-    initial?.time || ''
+  const [conventionSentOn, setConventionSentOn] = useState(
+    initial?.conventionSentOn || ''
   );
-
-  const [duration, setDuration] = useState(
-    initial?.durationMinutes
-      ? String(initial.durationMinutes)
-      : ''
+  const [conventionSignedOn, setConventionSignedOn] = useState(
+    initial?.conventionSignedOn || ''
   );
-
+  const [conventionValidUntil, setConventionValidUntil] = useState(
+    initial?.conventionValidUntil || ''
+  );
   const [error, setError] = useState('');
 
   function submit() {
@@ -3327,157 +3412,284 @@ function ClassFormModal({
 
     onSubmit({
       name: name.trim(),
-      headcount: headcount
-        ? parseInt(headcount, 10)
-        : null,
-      dayOfWeek,
-      time,
-      durationMinutes: duration
-        ? parseInt(duration, 10)
-        : null,
+      kind: kind.trim(),
+      address: address.trim(),
+      contacts: contacts.trim(),
+      conventionStatus,
+      conventionSentOn: conventionSentOn || null,
+      conventionSignedOn: conventionSignedOn || null,
+      conventionValidUntil: conventionValidUntil || null,
     });
   }
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div
-        className="modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          className="icon-btn"
-          style={{ position: 'absolute', top: 14, right: 14 }}
-          onClick={onCancel}
-        >
-          <X size={14} />
-        </button>
-
-        <h3 className="font-display text-lg">
-          {initial
-            ? 'Modifier la classe'
-            : 'Nouvelle classe'}
-        </h3>
-
-        <div
-          className="mt-4"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          <div>
-            <label>Nom de la classe</label>
-            <input
-              value={name}
-              onChange={(e) =>
-                setName(e.target.value)
-              }
-              autoFocus
-              placeholder="Ex. CE2 A"
-              onKeyDown={(e) =>
-                e.key === 'Enter' && submit()
-              }
-            />
-          </div>
-
-          <div>
-            <label>Effectif</label>
-            <input
-              type="number"
-              min="0"
-              value={headcount}
-              onChange={(e) =>
-                setHeadcount(e.target.value)
-              }
-              placeholder="Ex. 24"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label>Jour du créneau</label>
-              <select
-                value={dayOfWeek}
-                onChange={(e) =>
-                  setDayOfWeek(e.target.value)
-                }
-              >
-                <option value="">—</option>
-                {DAYS_FULL_FR.map((d) => (
-                  <option key={d} value={d}>
-                    {d.charAt(0).toUpperCase() +
-                      d.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label>Heure du créneau</label>
-              <input
-                type="time"
-                value={time}
-                onChange={(e) =>
-                  setTime(e.target.value)
-                }
-              />
-            </div>
-          </div>
-
-          <div>
-            <label>Durée du créneau</label>
-            <select
-              value={duration}
-              onChange={(e) =>
-                setDuration(e.target.value)
-              }
-            >
-              <option value="">—</option>
-              <option value="45">45 min</option>
-              <option value="60">1h00</option>
-              <option value="75">1h15</option>
-              <option value="90">1h30</option>
-            </select>
-          </div>
-
-          {error && (
-            <p
-              className="text-xs"
-              style={{ color: 'var(--red)' }}
-            >
-              {error}
-            </p>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 mt-5">
+    <ScolaireModalShell
+      wide
+      title={initial ? "Modifier l'école" : 'Nouvelle école'}
+      onCancel={onCancel}
+      footer={
+        <>
           <button className="btn-secondary" onClick={onCancel}>
             Annuler
           </button>
-
           <button className="btn-primary" onClick={submit}>
-            {initial ? 'Enregistrer' : 'Ajouter'}
+            {initial ? 'Enregistrer' : 'Créer'}
           </button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Nom de l'école</label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+            placeholder="Ex. École Jean Jaurès"
+          />
+        </div>
+        <div>
+          <label>Type</label>
+          <input
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            placeholder="Ex. École élémentaire"
+            list="scolaire-school-kinds"
+          />
+          <datalist id="scolaire-school-kinds">
+            <option value="École maternelle" />
+            <option value="École élémentaire" />
+            <option value="École primaire" />
+            <option value="Collège" />
+            <option value="Lycée" />
+          </datalist>
         </div>
       </div>
-    </div>
+
+      <div>
+        <label>Adresse</label>
+        <input
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder="Rue, ville"
+        />
+      </div>
+
+      <div>
+        <label>Contacts</label>
+        <textarea
+          value={contacts}
+          onChange={(e) => setContacts(e.target.value)}
+          rows={3}
+          placeholder={'Une ligne par contact, ex. :\nMme Martin, directrice · 03 81 00 00 00 · ecole@exemple.fr'}
+        />
+      </div>
+
+      <div className="scolaire-form-group">
+        <p className="scolaire-form-group-title">Convention</p>
+
+        <div>
+          <label>Où en est la convention ?</label>
+          <select
+            value={conventionStatus}
+            onChange={(e) => setConventionStatus(e.target.value)}
+          >
+            {CONVENTION_STATUSES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 mt-3">
+          <div>
+            <label>Envoyée le</label>
+            <input
+              type="date"
+              value={conventionSentOn}
+              onChange={(e) => setConventionSentOn(e.target.value)}
+            />
+          </div>
+          <div>
+            <label>Signée le</label>
+            <input
+              type="date"
+              value={conventionSignedOn}
+              onChange={(e) => setConventionSignedOn(e.target.value)}
+            />
+          </div>
+          <div>
+            <label>Valable jusqu'au</label>
+            <input
+              type="date"
+              value={conventionValidUntil}
+              onChange={(e) => setConventionValidUntil(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <p className="text-xs mt-2" style={{ color: 'var(--ink-light)' }}>
+          Le PDF de la convention s'ajoute ensuite dans les documents de
+          l'école.
+        </p>
+      </div>
+
+      <ScolaireFormError error={error} />
+    </ScolaireModalShell>
   );
 }
 
-function SessionFormModal({
-  initial,
-  onSubmit,
-  onCancel,
-}) {
-  const [date, setDate] = useState(
-    initial?.date || todayISO()
+function ClassFormModal({ initial, onSubmit, onCancel }) {
+  const [name, setName] = useState(initial?.name || '');
+  const [headcount, setHeadcount] = useState(
+    initial?.headcount != null ? String(initial.headcount) : ''
   );
-
-  const [time, setTime] = useState(
-    initial?.time || ''
+  const [dayOfWeek, setDayOfWeek] = useState(initial?.dayOfWeek || '');
+  const [time, setTime] = useState(initial?.time || '');
+  const [duration, setDuration] = useState(
+    initial?.durationMinutes ? String(initial.durationMinutes) : ''
   );
+  const [teacher, setTeacher] = useState(initial?.teacher || '');
+  const [location, setLocation] = useState(initial?.location || '');
+  const [notes, setNotes] = useState(initial?.notes || '');
+  const [error, setError] = useState('');
 
+  function submit() {
+    if (!name.trim()) {
+      setError('Le nom est obligatoire.');
+      return;
+    }
+
+    onSubmit({
+      name: name.trim(),
+      headcount: headcount ? parseInt(headcount, 10) : null,
+      dayOfWeek,
+      time,
+      durationMinutes: duration ? parseInt(duration, 10) : null,
+      teacher: teacher.trim(),
+      location: location.trim(),
+      notes: notes.trim(),
+    });
+  }
+
+  return (
+    <ScolaireModalShell
+      wide
+      title={initial ? 'Modifier la classe' : 'Nouvelle classe'}
+      onCancel={onCancel}
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onCancel}>
+            Annuler
+          </button>
+          <button className="btn-primary" onClick={submit}>
+            {initial ? 'Enregistrer' : 'Ajouter'}
+          </button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Nom de la classe</label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+            placeholder="Ex. CE2 A"
+          />
+        </div>
+        <div>
+          <label>Effectif</label>
+          <input
+            type="number"
+            min="0"
+            value={headcount}
+            onChange={(e) => setHeadcount(e.target.value)}
+            placeholder="Ex. 24"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        <div>
+          <label>Jour</label>
+          <select
+            value={dayOfWeek}
+            onChange={(e) => setDayOfWeek(e.target.value)}
+          >
+            <option value="">—</option>
+            {DAYS_FULL_FR.map((d) => (
+              <option key={d} value={d}>
+                {d.charAt(0).toUpperCase() + d.slice(1)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label>Heure</label>
+          <input
+            type="time"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+          />
+        </div>
+        <div>
+          <label>Durée</label>
+          <select
+            value={duration}
+            onChange={(e) => setDuration(e.target.value)}
+          >
+            <option value="">—</option>
+            <option value="45">45 min</option>
+            <option value="60">1h00</option>
+            <option value="75">1h15</option>
+            <option value="90">1h30</option>
+            <option value="120">2h00</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Enseignant·e</label>
+          <input
+            value={teacher}
+            onChange={(e) => setTeacher(e.target.value)}
+            placeholder="Ex. M. Durand"
+          />
+        </div>
+        <div>
+          <label>Lieu des séances</label>
+          <input
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Ex. Stade municipal"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label>À savoir sur la classe</label>
+        <textarea
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          rows={2}
+          placeholder="PAI, dispenses, élèves à suivre…"
+        />
+      </div>
+
+      <ScolaireFormError error={error} />
+    </ScolaireModalShell>
+  );
+}
+
+function SessionFormModal({ initial, defaultTime, onSubmit, onCancel }) {
+  const [date, setDate] = useState(initial?.date || todayISO());
+  const [time, setTime] = useState(initial?.time || defaultTime || '');
+  const [title, setTitle] = useState(initial?.title || '');
+  const [objective, setObjective] = useState(initial?.objective || '');
+  const [coach, setCoach] = useState(initial?.coach || '');
   const [error, setError] = useState('');
 
   function submit() {
@@ -3486,76 +3698,80 @@ function SessionFormModal({
       return;
     }
 
-    onSubmit({ date, time });
+    onSubmit({
+      date,
+      time,
+      title: title.trim(),
+      objective: objective.trim(),
+      coach: coach.trim(),
+    });
   }
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div
-        className="modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          className="icon-btn"
-          style={{ position: 'absolute', top: 14, right: 14 }}
-          onClick={onCancel}
-        >
-          <X size={14} />
-        </button>
-
-        <h3 className="font-display text-lg">
-          {initial
-            ? 'Modifier la séance'
-            : 'Nouvelle séance'}
-        </h3>
-
-        <div
-          className="mt-4 grid grid-cols-2 gap-3"
-        >
-          <div>
-            <label>Date</label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) =>
-                setDate(e.target.value)
-              }
-              autoFocus
-            />
-          </div>
-
-          <div>
-            <label>Heure</label>
-            <input
-              type="time"
-              value={time}
-              onChange={(e) =>
-                setTime(e.target.value)
-              }
-            />
-          </div>
-        </div>
-
-        {error && (
-          <p
-            className="text-xs mt-1"
-            style={{ color: 'var(--red)' }}
-          >
-            {error}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2 mt-5">
+    <ScolaireModalShell
+      title={initial ? 'Modifier la séance' : 'Nouvelle séance'}
+      onCancel={onCancel}
+      footer={
+        <>
           <button className="btn-secondary" onClick={onCancel}>
             Annuler
           </button>
-
           <button className="btn-primary" onClick={submit}>
             {initial ? 'Enregistrer' : 'Ajouter'}
           </button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Date</label>
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            autoFocus
+          />
+        </div>
+        <div>
+          <label>Heure</label>
+          <input
+            type="time"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+          />
         </div>
       </div>
-    </div>
+
+      <div>
+        <label>Thème de la séance</label>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Ex. Passer vers l'arrière en avançant"
+        />
+      </div>
+
+      <div>
+        <label>Objectif</label>
+        <textarea
+          value={objective}
+          onChange={(e) => setObjective(e.target.value)}
+          rows={2}
+          placeholder="Ce que les élèves doivent savoir faire à la fin"
+        />
+      </div>
+
+      <div>
+        <label>Encadrant</label>
+        <input
+          value={coach}
+          onChange={(e) => setCoach(e.target.value)}
+          placeholder="Ex. Paul"
+        />
+      </div>
+
+      <ScolaireFormError error={error} />
+    </ScolaireModalShell>
   );
 }
 
@@ -3613,19 +3829,15 @@ function AutoScheduleOfferModal({
   );
 }
 
-function ExerciseFormModal({
-  initial,
-  onSubmit,
-  onCancel,
-}) {
-  const [title, setTitle] = useState(
-    initial?.title || ''
+function ExerciseFormModal({ initial, onSubmit, onCancel }) {
+  const [title, setTitle] = useState(initial?.title || '');
+  const [duration, setDuration] = useState(
+    initial?.durationMinutes ? String(initial.durationMinutes) : ''
   );
-
-  const [content, setContent] = useState(
-    initial?.content || ''
-  );
-
+  const [objective, setObjective] = useState(initial?.objective || '');
+  const [content, setContent] = useState(initial?.content || '');
+  const [material, setMaterial] = useState(initial?.material || '');
+  const [variant, setVariant] = useState(initial?.variant || '');
   const [error, setError] = useState('');
 
   function submit() {
@@ -3634,87 +3846,275 @@ function ExerciseFormModal({
       return;
     }
 
+    const minutes = duration ? parseInt(duration, 10) : null;
+
     onSubmit({
       title: title.trim(),
+      durationMinutes: minutes && minutes > 0 ? minutes : null,
+      objective: objective.trim(),
       content: content.trim(),
+      material: material.trim(),
+      variant: variant.trim(),
     });
   }
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div
-        className="modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          className="icon-btn"
-          style={{ position: 'absolute', top: 14, right: 14 }}
-          onClick={onCancel}
-        >
-          <X size={14} />
-        </button>
-
-        <h3 className="font-display text-lg">
-          {initial
-            ? "Modifier l'exercice"
-            : 'Nouvel exercice'}
-        </h3>
-
-        <div
-          className="mt-4"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          <div>
-            <label>Titre</label>
-            <input
-              value={title}
-              onChange={(e) =>
-                setTitle(e.target.value)
-              }
-              autoFocus
-              placeholder="Ex. Jeu à touchers"
-              onKeyDown={(e) =>
-                e.key === 'Enter' && submit()
-              }
-            />
-          </div>
-
-          <div>
-            <label>Contenu</label>
-            <textarea
-              value={content}
-              onChange={(e) =>
-                setContent(e.target.value)
-              }
-              rows={5}
-              placeholder="Consignes, organisation, matériel…"
-            />
-          </div>
-
-          {error && (
-            <p
-              className="text-xs"
-              style={{ color: 'var(--red)' }}
-            >
-              {error}
-            </p>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 mt-5">
+    <ScolaireModalShell
+      wide
+      title={initial ? "Modifier l'exercice" : 'Nouvel exercice'}
+      onCancel={onCancel}
+      footer={
+        <>
           <button className="btn-secondary" onClick={onCancel}>
             Annuler
           </button>
-
           <button className="btn-primary" onClick={submit}>
             {initial ? 'Enregistrer' : 'Ajouter'}
           </button>
+        </>
+      }
+    >
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0,1fr) 110px',
+          gap: 12,
+        }}
+      >
+        <div>
+          <label>Titre</label>
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            autoFocus
+            placeholder="Ex. La queue du renard"
+          />
+        </div>
+        <div>
+          <label>Durée (min)</label>
+          <input
+            type="number"
+            min="1"
+            step="5"
+            value={duration}
+            onChange={(e) => setDuration(e.target.value)}
+            placeholder="10"
+          />
         </div>
       </div>
+
+      <div>
+        <label>Objectif</label>
+        <input
+          value={objective}
+          onChange={(e) => setObjective(e.target.value)}
+          placeholder="Ex. esquiver, protéger son foulard"
+        />
+      </div>
+
+      <div>
+        <label>Organisation et consignes</label>
+        <textarea
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          rows={4}
+          placeholder="Terrain, groupes, déroulement, règles…"
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Matériel</label>
+          <textarea
+            value={material}
+            onChange={(e) => setMaterial(e.target.value)}
+            rows={2}
+            placeholder="Ex. 26 foulards, 4 plots"
+          />
+        </div>
+        <div>
+          <label>Variante</label>
+          <textarea
+            value={variant}
+            onChange={(e) => setVariant(e.target.value)}
+            rows={2}
+            placeholder="Pour rendre plus facile ou plus dur"
+          />
+        </div>
+      </div>
+
+      <ScolaireFormError error={error} />
+    </ScolaireModalShell>
+  );
+}
+
+function SchoolDocumentFormModal({
+  classes,
+  defaultClassId,
+  defaultKind,
+  onSubmit,
+  onCancel,
+}) {
+  const [file, setFile] = useState(null);
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState(defaultKind || 'autre');
+  const [direction, setDirection] = useState(
+    defaultKind === 'convention' ? 'recu' : 'envoye'
+  );
+  const [docDate, setDocDate] = useState(todayISO());
+  const [classId, setClassId] = useState(defaultClassId || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit() {
+    if (!file) {
+      setError('Choisis un fichier.');
+      return;
+    }
+
+    setSaving(true);
+    const ok = await onSubmit({
+      file,
+      name: name.trim() || file.name,
+      kind,
+      direction,
+      docDate: docDate || null,
+      classId: classId || null,
+    });
+    if (ok === false) setSaving(false);
+  }
+
+  return (
+    <ScolaireModalShell
+      wide
+      title="Ajouter un document"
+      onCancel={onCancel}
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onCancel}>
+            Annuler
+          </button>
+          <button className="btn-primary" onClick={submit} disabled={saving}>
+            {saving ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Upload size={14} />
+            )}
+            Ajouter
+          </button>
+        </>
+      }
+    >
+      <div>
+        <label>Fichier</label>
+        <input
+          type="file"
+          onChange={(e) => {
+            const f = e.target.files?.[0] || null;
+            setFile(f);
+            if (f && !name) setName(f.name);
+          }}
+        />
+      </div>
+
+      <div>
+        <label>Nom affiché</label>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Ex. Convention 2026-2027"
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Type</label>
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {SCHOOL_DOC_KINDS.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label>Échange</label>
+          <select
+            value={direction}
+            onChange={(e) => setDirection(e.target.value)}
+          >
+            {SCHOOL_DOC_DIRECTIONS.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label>Date</label>
+          <input
+            type="date"
+            value={docDate}
+            onChange={(e) => setDocDate(e.target.value)}
+          />
+        </div>
+        <div>
+          <label>Concerne</label>
+          <select value={classId} onChange={(e) => setClassId(e.target.value)}>
+            <option value="">Toute l'école</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <ScolaireFormError error={error} />
+    </ScolaireModalShell>
+  );
+}
+
+// Bilan d'une séance : texte libre enregistré quand on quitte le champ.
+function ScolaireReviewEditor({ value, canEdit, onSave }) {
+  const [draft, setDraft] = useState(value || '');
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    setDraft(value || '');
+    setStatus('');
+  }, [value]);
+
+  async function save() {
+    if ((draft || '') === (value || '')) return;
+    setStatus('Enregistrement…');
+    const ok = await onSave(draft.trim());
+    setStatus(ok === false ? "Pas enregistré" : 'Enregistré');
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <p className="scolaire-label">Bilan après la séance</p>
+        {status && (
+          <span className="text-xs" style={{ color: 'var(--ink-light)' }}>
+            {status}
+          </span>
+        )}
+      </div>
+      <textarea
+        className="mt-2"
+        value={draft}
+        disabled={!canEdit}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        rows={3}
+        placeholder="Ce qui a marché, élèves à suivre, à reprendre la prochaine fois…"
+      />
     </div>
   );
 }
@@ -12277,6 +12677,12 @@ export default function MeleeApp() {
   const [schoolExercises, setSchoolExercises] =
     useState([]);
 
+  const [schoolDocuments, setSchoolDocuments] =
+    useState([]);
+
+  const [showSchoolDocForm, setShowSchoolDocForm] =
+    useState(null);
+
   const [selectedSchoolId, setSelectedSchoolId] =
     useState(null);
 
@@ -12612,6 +13018,7 @@ export default function MeleeApp() {
         schoolClassesResult,
         schoolSessionsResult,
         schoolExercisesResult,
+        schoolDocumentsResult,
         edrCategoriesResult,
         edrSessionsResult,
         edrExercisesResult,
@@ -12745,6 +13152,13 @@ export default function MeleeApp() {
           .select('*')
           .order('created_at', {
             ascending: true,
+          }),
+
+        supabase
+          .from('school_documents')
+          .select('*')
+          .order('created_at', {
+            ascending: false,
           }),
 
         supabase
@@ -13077,6 +13491,17 @@ export default function MeleeApp() {
           (s) => ({
             id: s.id,
             name: s.name,
+            kind: s.kind || '',
+            address: s.address || '',
+            contacts: s.contacts || '',
+            conventionStatus:
+              s.convention_status || 'aucune',
+            conventionSentOn:
+              s.convention_sent_on || '',
+            conventionSignedOn:
+              s.convention_signed_on || '',
+            conventionValidUntil:
+              s.convention_valid_until || '',
             createdBy: s.created_by || '',
             createdAt: s.created_at,
           })
@@ -13094,6 +13519,9 @@ export default function MeleeApp() {
             time: c.time || '',
             durationMinutes:
               c.duration_minutes || null,
+            teacher: c.teacher || '',
+            location: c.location || '',
+            notes: c.notes || '',
             createdBy: c.created_by || '',
             createdAt: c.created_at,
           })
@@ -13107,6 +13535,10 @@ export default function MeleeApp() {
             classId: s.class_id,
             date: s.session_date,
             time: s.session_time || '',
+            title: s.title || '',
+            objective: s.objective || '',
+            coach: s.coach || '',
+            review: s.review || '',
             createdBy: s.created_by || '',
             createdAt: s.created_at,
           })
@@ -13120,8 +13552,39 @@ export default function MeleeApp() {
             sessionId: e.session_id,
             title: e.title,
             content: e.content || '',
+            durationMinutes:
+              e.duration_minutes || null,
+            objective: e.objective || '',
+            material: e.material || '',
+            variant: e.variant || '',
+            position: e.position ?? null,
             createdBy: e.created_by || '',
             createdAt: e.created_at,
+          })
+        )
+      );
+
+      // Table ajoutée par supabase/scolaire-refonte.sql : si elle
+      // manque encore, le reste de l'application fonctionne quand même.
+      if (schoolDocumentsResult.error) {
+        console.error(schoolDocumentsResult.error);
+      }
+
+      setSchoolDocuments(
+        (schoolDocumentsResult.data || []).map(
+          (d) => ({
+            id: d.id,
+            schoolId: d.school_id,
+            classId: d.class_id || null,
+            name: d.name,
+            kind: d.kind || 'autre',
+            direction: d.direction || 'interne',
+            docDate: d.doc_date || '',
+            storagePath: d.storage_path,
+            mimeType: d.mime_type || '',
+            size: d.size || 0,
+            uploadedBy: d.uploaded_by || '',
+            createdAt: d.created_at,
           })
         )
       );
@@ -14767,30 +15230,35 @@ export default function MeleeApp() {
      CYCLES RUGBY (ECOLES / SEANCES / EXERCICES)
   ===================================================== */
 
-  async function saveSchool(name) {
-    if (denied('cycles', showSchoolForm && typeof showSchoolForm === 'object' ? 'edit' : 'create')) return false;
+  async function saveSchool(data) {
+    const isEditing = showSchoolForm && typeof showSchoolForm === 'object';
+    if (denied('cycles', isEditing ? 'edit' : 'create')) return false;
+
+    const row = {
+      name: data.name,
+      kind: data.kind || null,
+      address: data.address || null,
+      contacts: data.contacts || null,
+      convention_status: data.conventionStatus || 'aucune',
+      convention_sent_on: data.conventionSentOn || null,
+      convention_signed_on: data.conventionSignedOn || null,
+      convention_valid_until: data.conventionValidUntil || null,
+    };
 
     try {
-      if (
-        showSchoolForm &&
-        typeof showSchoolForm === 'object'
-      ) {
-        const { error } =
-          await supabase
-            .from('schools')
-            .update({ name })
-            .eq('id', showSchoolForm.id);
+      if (isEditing) {
+        const { error } = await supabase
+          .from('schools')
+          .update(row)
+          .eq('id', showSchoolForm.id);
 
         if (error) throw error;
       } else {
-        const { error } =
-          await supabase
-            .from('schools')
-            .insert({
-              id: genId(),
-              name,
-              created_by: session.displayName,
-            });
+        const { error } = await supabase.from('schools').insert({
+          id: genId(),
+          ...row,
+          created_by: session.displayName,
+        });
 
         if (error) throw error;
       }
@@ -14801,9 +15269,7 @@ export default function MeleeApp() {
     } catch (error) {
       console.error(error);
 
-      showToast(
-        "Impossible d'enregistrer l'école."
-      );
+      showToast("Impossible d'enregistrer l'école.");
     }
   }
 
@@ -14851,6 +15317,9 @@ export default function MeleeApp() {
               time: data.time || null,
               duration_minutes:
                 data.durationMinutes || null,
+              teacher: data.teacher || null,
+              location: data.location || null,
+              notes: data.notes || null,
             })
             .eq('id', showClassForm.id);
 
@@ -14868,6 +15337,9 @@ export default function MeleeApp() {
               time: data.time || null,
               duration_minutes:
                 data.durationMinutes || null,
+              teacher: data.teacher || null,
+              location: data.location || null,
+              notes: data.notes || null,
               created_by: session.displayName,
             });
 
@@ -14930,6 +15402,9 @@ export default function MeleeApp() {
             .update({
               session_date: data.date,
               session_time: data.time || null,
+              title: data.title || null,
+              objective: data.objective || null,
+              coach: data.coach || null,
             })
             .eq('id', showSessionForm.id);
 
@@ -14943,6 +15418,9 @@ export default function MeleeApp() {
               class_id: classId,
               session_date: data.date,
               session_time: data.time || null,
+              title: data.title || null,
+              objective: data.objective || null,
+              coach: data.coach || null,
               created_by: session.displayName,
             });
 
@@ -15102,6 +15580,11 @@ export default function MeleeApp() {
             .update({
               title: data.title,
               content: data.content || null,
+              duration_minutes:
+                data.durationMinutes || null,
+              objective: data.objective || null,
+              material: data.material || null,
+              variant: data.variant || null,
             })
             .eq('id', showExerciseForm.id);
 
@@ -15115,6 +15598,14 @@ export default function MeleeApp() {
               session_id: sessionId,
               title: data.title,
               content: data.content || null,
+              duration_minutes:
+                data.durationMinutes || null,
+              objective: data.objective || null,
+              material: data.material || null,
+              variant: data.variant || null,
+              position: schoolExercises.filter(
+                (e) => e.sessionId === sessionId
+              ).length,
               created_by: session.displayName,
             });
 
@@ -15152,6 +15643,126 @@ export default function MeleeApp() {
       showToast(
         "Impossible de supprimer l'exercice."
       );
+    }
+  }
+
+  async function saveSessionReview(sessionId, review) {
+    if (denied('cycles', 'edit')) return false;
+
+    try {
+      const { error } = await supabase
+        .from('school_sessions')
+        .update({ review: review || null })
+        .eq('id', sessionId);
+
+      if (error) throw error;
+
+      setSchoolSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, review } : s))
+      );
+      return true;
+    } catch (error) {
+      console.error(error);
+      showToast("Impossible d'enregistrer le bilan.");
+      return false;
+    }
+  }
+
+  // Échange un exercice avec son voisin (ordre du déroulé).
+  async function moveSchoolExercise(ordered, index, delta) {
+    if (denied('cycles', 'edit')) return false;
+
+    const target = index + delta;
+    if (target < 0 || target >= ordered.length) return;
+
+    const next = [...ordered];
+    [next[index], next[target]] = [next[target], next[index]];
+
+    try {
+      const results = await Promise.all(
+        next.map((ex, i) =>
+          ex.position === i
+            ? null
+            : supabase
+                .from('school_exercises')
+                .update({ position: i })
+                .eq('id', ex.id)
+        )
+      );
+
+      const failed = results.find((r) => r && r.error);
+      if (failed) throw failed.error;
+
+      await loadData();
+    } catch (error) {
+      console.error(error);
+      showToast("Impossible de changer l'ordre des exercices.");
+    }
+  }
+
+  async function uploadSchoolDocument(schoolId, data) {
+    if (denied('cycles', 'create')) return false;
+
+    try {
+      const ext = data.file.name.includes('.')
+        ? data.file.name.split('.').pop().replace(/[^a-zA-Z0-9]/g, '')
+        : '';
+      const path = `scolaire/${schoolId}/${genId()}${ext ? '.' + ext : ''}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('documents')
+        .upload(path, data.file);
+
+      if (uploadError) throw uploadError;
+
+      const { error } = await supabase.from('school_documents').insert({
+        id: genId(),
+        school_id: schoolId,
+        class_id: data.classId || null,
+        name: data.name,
+        kind: data.kind,
+        direction: data.direction,
+        doc_date: data.docDate || null,
+        storage_path: path,
+        mime_type: data.file.type || '',
+        size: data.file.size,
+        uploaded_by: session.displayName,
+      });
+
+      if (error) {
+        await supabase.storage.from('documents').remove([path]);
+        throw error;
+      }
+
+      await loadData();
+      setShowSchoolDocForm(null);
+      return true;
+    } catch (error) {
+      console.error(error);
+      showToast("Impossible d'ajouter le document.");
+      return false;
+    }
+  }
+
+  async function deleteSchoolDocument(doc) {
+    if (denied('cycles', 'delete')) return false;
+
+    try {
+      const { error } = await supabase
+        .from('school_documents')
+        .delete()
+        .eq('id', doc.id);
+
+      if (error) throw error;
+
+      if (doc.storagePath) {
+        await supabase.storage.from('documents').remove([doc.storagePath]);
+      }
+
+      await loadData();
+    } catch (error) {
+      console.error(error);
+      showToast('Impossible de supprimer le document.');
     }
   }
 
@@ -17392,6 +18003,1209 @@ export default function MeleeApp() {
     `${now.getFullYear()}`;
 
   /* =====================================================
+     SCOLAIRE : ACCUEIL › ÉCOLE › CLASSE
+  ===================================================== */
+
+  function openScolaireClass(schoolId, classId, sessionId = null) {
+    setSelectedSchoolId(schoolId);
+    setSelectedClassId(classId);
+    setSelectedSessionId(sessionId);
+    window.scrollTo(0, 0);
+  }
+
+  function scolaireClassCycle(classId) {
+    const today = todayISO();
+    const sessions = sortSchoolSessions(
+      schoolSessions.filter((s) => s.classId === classId)
+    );
+    const next = sessions.find((s) => s.date >= today) || null;
+    const done = sessions.filter(
+      (s) => s.date < today
+    ).length;
+
+    return { sessions, next, done, today };
+  }
+
+  function renderScolaireBack(label, onClick) {
+    return (
+      <button type="button" className="sco-back" onClick={onClick}>
+        <ChevronLeft size={14} />
+        {label}
+      </button>
+    );
+  }
+
+  function renderScolaireDots(classId) {
+    const { sessions, next, today } = scolaireClassCycle(classId);
+    const slots = Math.max(SCOLAIRE_CYCLE_LENGTH, sessions.length);
+
+    return (
+      <div className="sco-dots">
+        {Array.from({ length: slots }, (_, i) => {
+          const s = sessions[i];
+          const state = s
+            ? schoolSessionState(s, next?.id, today)
+            : 'empty';
+
+          return (
+            <div key={i} className="sco-dot-wrap">
+              <span className={`sco-dot sco-dot-${state}`}>{i + 1}</span>
+              <span className="sco-dot-date">
+                {s ? formatDateMonthFR(s.date) : '—'}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderScolaireHome() {
+    const today = todayISO();
+    const totalPupils = schoolClasses.reduce(
+      (sum, c) => sum + (c.headcount || 0),
+      0
+    );
+    const doneCount = schoolSessions.filter((s) => s.date < today).length;
+    const plannedTotal = schoolClasses.reduce(
+      (sum, c) =>
+        sum +
+        Math.max(
+          SCOLAIRE_CYCLE_LENGTH,
+          schoolSessions.filter((s) => s.classId === c.id).length
+        ),
+      0
+    );
+    const columns = Math.max(
+      SCOLAIRE_CYCLE_LENGTH,
+      ...schoolClasses.map(
+        (c) => schoolSessions.filter((s) => s.classId === c.id).length
+      )
+    );
+
+    const alerts = [];
+    schools.forEach((school) => {
+      const hasClasses = schoolClasses.some((c) => c.schoolId === school.id);
+      const text = hasClasses ? conventionAlert(school) : null;
+      if (text) alerts.push({ key: `conv-${school.id}`, tone: 'warn', text, schoolId: school.id });
+    });
+    const seen = new Set();
+    sortSchoolSessions(schoolSessions)
+      .filter((s) => s.date >= today)
+      .forEach((s) => {
+        const conflict = findSessionConflict(s, schoolSessions, schoolClasses);
+        if (!conflict) return;
+        const key = [s.id, conflict.session.id].sort().join('-');
+        if (seen.has(key)) return;
+        seen.add(key);
+        const cls = schoolClasses.find((c) => c.id === s.classId);
+        alerts.push({
+          key: `conf-${key}`,
+          tone: 'red',
+          text: `${formatDateFR(s.date)} : ${cls?.name || 'Classe'} et ${conflict.className} se chevauchent`,
+          schoolId: cls?.schoolId,
+          classId: cls?.id,
+          sessionId: s.id,
+        });
+      });
+
+    return (
+      <div className="sco">
+        <div className="sco-head">
+          <div>
+            <p className="sco-eyebrow">Scolaire · Cycles rugby</p>
+            <h1 className="font-display sco-title">Scolaire</h1>
+            <p className="sco-sub">
+              {plural(schools.length, 'école')} ·{' '}
+              {plural(schoolClasses.length, 'classe')} ·{' '}
+              {plural(totalPupils, 'élève')} · {doneCount} séance
+              {doneCount > 1 ? 's' : ''} faite{doneCount > 1 ? 's' : ''} sur{' '}
+              {plannedTotal}
+            </p>
+          </div>
+          {can('cycles', 'create') && (
+            <button
+              className="btn-primary"
+              onClick={() => setShowSchoolForm('new')}
+            >
+              <Plus size={15} />
+              Nouvelle école
+            </button>
+          )}
+        </div>
+
+        {alerts.length > 0 && (
+          <div className="sco-alerts">
+            {alerts.slice(0, 6).map((a) => (
+              <button
+                key={a.key}
+                type="button"
+                className={`sco-alert sco-alert-${a.tone}`}
+                onClick={() =>
+                  a.classId
+                    ? openScolaireClass(a.schoolId, a.classId, a.sessionId)
+                    : a.schoolId && setSelectedSchoolId(a.schoolId)
+                }
+              >
+                {a.tone === 'red' ? (
+                  <AlertTriangle size={14} />
+                ) : (
+                  <FileText size={14} />
+                )}
+                {a.text}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {schools.length === 0 ? (
+          <div className="sco-box sco-empty">
+            <School size={22} />
+            <p>
+              Aucune école pour l'instant. Commence par ajouter une école,
+              puis ses classes : leurs séances apparaîtront ici.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="sco-legend">
+              <span><i className="sco-sw sco-cell-done" />Faite</span>
+              <span><i className="sco-sw sco-cell-next" />Prochaine</span>
+              <span><i className="sco-sw sco-cell-planned" />Programmée</span>
+              <span><i className="sco-sw sco-cell-conflict" />Chevauchement</span>
+              <span><i className="sco-sw sco-cell-empty" />Sans date</span>
+            </div>
+
+            <div className="sco-box sco-table-wrap">
+              <table className="sco-table">
+                <thead>
+                  <tr>
+                    <th className="sco-th-class">Classe</th>
+                    {Array.from({ length: columns }, (_, i) => (
+                      <th key={i}>Séance {i + 1}</th>
+                    ))}
+                    <th className="sco-th-state" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {schools.map((school) => {
+                    const classes = schoolClasses
+                      .filter((c) => c.schoolId === school.id)
+                      .sort((a, b) => a.name.localeCompare(b.name));
+                    const pupils = classes.reduce(
+                      (sum, c) => sum + (c.headcount || 0),
+                      0
+                    );
+                    const badge = conventionBadge(school);
+
+                    return (
+                      <React.Fragment key={school.id}>
+                        <tr>
+                          <td colSpan={columns + 2} className="sco-school-row">
+                            <button
+                              type="button"
+                              className="sco-school-link"
+                              onClick={() => {
+                                setSelectedSchoolId(school.id);
+                                setSelectedClassId(null);
+                                setSelectedSessionId(null);
+                                window.scrollTo(0, 0);
+                              }}
+                            >
+                              <span
+                                className="sco-swatch"
+                                style={{ background: getSchoolColor(school.id) }}
+                              />
+                              <span className="font-display sco-school-name">
+                                {school.name}
+                              </span>
+                              <span className="sco-muted">
+                                {plural(classes.length, 'classe')} ·{' '}
+                                {plural(pupils, 'élève')}
+                              </span>
+                              <span className={`sco-chip sco-chip-${badge.tone}`}>
+                                {badge.label}
+                              </span>
+                              <span className="sco-open">Ouvrir ›</span>
+                            </button>
+                          </td>
+                        </tr>
+
+                        {classes.length === 0 && (
+                          <tr className="sco-row">
+                            <td colSpan={columns + 2} className="sco-muted sco-row-empty">
+                              Aucune classe. Ouvre l'école pour en ajouter.
+                            </td>
+                          </tr>
+                        )}
+
+                        {classes.map((cls) => {
+                          const { sessions, next, done } = scolaireClassCycle(cls.id);
+                          const finished =
+                            sessions.length >= SCOLAIRE_CYCLE_LENGTH && !next;
+
+                          return (
+                            <tr key={cls.id} className="sco-row">
+                              <td>
+                                <button
+                                  type="button"
+                                  className="sco-class-link"
+                                  onClick={() =>
+                                    openScolaireClass(school.id, cls.id)
+                                  }
+                                >
+                                  <span className="sco-class-name">{cls.name}</span>
+                                  <span className="sco-muted sco-small">
+                                    {cls.headcount != null
+                                      ? `${cls.headcount} élèves`
+                                      : 'Effectif ?'}
+                                    {cls.dayOfWeek
+                                      ? ` · ${cls.dayOfWeek.slice(0, 3)}. ${cls.time || ''}`
+                                      : ''}
+                                  </span>
+                                </button>
+                              </td>
+                              {Array.from({ length: columns }, (_, i) => {
+                                const s = sessions[i];
+
+                                if (!s) {
+                                  return (
+                                    <td key={i}>
+                                      {can('cycles', 'create') ? (
+                                        <button
+                                          type="button"
+                                          className="sco-cell sco-cell-empty"
+                                          onClick={() => {
+                                            openScolaireClass(school.id, cls.id);
+                                            setShowSessionForm('new');
+                                          }}
+                                        >
+                                          + date
+                                        </button>
+                                      ) : (
+                                        <span className="sco-cell sco-cell-empty">—</span>
+                                      )}
+                                    </td>
+                                  );
+                                }
+
+                                const conflict =
+                                  s.date >= todayISO() &&
+                                  findSessionConflict(s, schoolSessions, schoolClasses);
+                                const state = conflict
+                                  ? 'conflict'
+                                  : schoolSessionState(s, next?.id, todayISO());
+                                const exCount = schoolExercises.filter(
+                                  (e) => e.sessionId === s.id
+                                ).length;
+
+                                return (
+                                  <td key={i}>
+                                    <button
+                                      type="button"
+                                      className={`sco-cell sco-cell-${state === 'next' ? 'next' : state}`}
+                                      title={
+                                        conflict
+                                          ? `Chevauche ${conflict.className} à ${conflict.time}`
+                                          : s.title || undefined
+                                      }
+                                      onClick={() =>
+                                        openScolaireClass(school.id, cls.id, s.id)
+                                      }
+                                    >
+                                      <span>{formatDateMonthFR(s.date)}</span>
+                                      {(state === 'next' || state === 'conflict') && (
+                                        <small>
+                                          {state === 'conflict'
+                                            ? 'chevauchement'
+                                            : exCount > 0
+                                            ? plural(exCount, 'exercice')
+                                            : 'à préparer'}
+                                        </small>
+                                      )}
+                                    </button>
+                                  </td>
+                                );
+                              })}
+                              <td
+                                className={`sco-state ${finished ? 'sco-state-ok' : ''}`}
+                              >
+                                {finished
+                                  ? 'Terminé'
+                                  : `${done}/${Math.max(SCOLAIRE_CYCLE_LENGTH, sessions.length)}`}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  function renderScolaireDocRow(doc, { showClass = true } = {}) {
+    const kind = SCHOOL_DOC_KINDS.find((k) => k.id === doc.kind);
+    const dir = SCHOOL_DOC_DIRECTIONS.find((d) => d.id === doc.direction);
+    const cls = doc.classId
+      ? schoolClasses.find((c) => c.id === doc.classId)
+      : null;
+    const dateLabel = doc.docDate
+      ? `${doc.direction === 'envoye' ? 'envoyé' : doc.direction === 'recu' ? 'reçu' : 'ajouté'} le ${formatDateFR(doc.docDate)}`
+      : '';
+
+    return (
+      <div key={doc.id} className="sco-doc">
+        <span className="sco-doc-icon">
+          <FileText size={16} />
+        </span>
+        <div className="sco-doc-main">
+          <a
+            className="sco-doc-name"
+            href={getDocumentUrl(doc)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {doc.name}
+          </a>
+          <span className="sco-muted sco-small">
+            {[kind?.label, showClass ? (cls ? cls.name : "toute l'école") : null, dateLabel, formatFileSize(doc.size)]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </div>
+        {dir && (
+          <span className={`sco-chip sco-chip-dir-${doc.direction}`}>
+            {dir.label}
+          </span>
+        )}
+        <a
+          className="icon-btn"
+          href={getDocumentUrl(doc)}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Ouvrir le document"
+        >
+          <ExternalLink size={14} />
+        </a>
+        {can('cycles', 'delete') && (
+          <button
+            className="icon-btn"
+            aria-label="Supprimer le document"
+            onClick={() =>
+              setConfirmState({
+                message: `Supprimer le document "${doc.name}" ?`,
+                onConfirm: async () => {
+                  await deleteSchoolDocument(doc);
+                  setConfirmState(null);
+                },
+              })
+            }
+          >
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  function renderScolaireSchool() {
+    const school = selectedSchool;
+    const classes = selectedSchoolClasses;
+    const today = todayISO();
+    const classIds = new Set(classes.map((c) => c.id));
+    const sessions = schoolSessions.filter((s) => classIds.has(s.classId));
+    const done = sessions.filter((s) => s.date < today).length;
+    const total = classes.reduce(
+      (sum, c) =>
+        sum +
+        Math.max(
+          SCOLAIRE_CYCLE_LENGTH,
+          sessions.filter((s) => s.classId === c.id).length
+        ),
+      0
+    );
+    const pupils = classes.reduce((sum, c) => sum + (c.headcount || 0), 0);
+    const docs = schoolDocuments
+      .filter((d) => d.schoolId === school.id)
+      .sort((a, b) =>
+        (b.docDate || b.createdAt || '').localeCompare(a.docDate || a.createdAt || '')
+      );
+    const badge = conventionBadge(school);
+    const conventionDoc = docs.find((d) => d.kind === 'convention');
+    const contactLines = (school.contacts || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    return (
+      <div className="sco">
+        {renderScolaireBack('Scolaire', () => setSelectedSchoolId(null))}
+
+        <div className="sco-head">
+          <div>
+            <p className="sco-eyebrow sco-eyebrow-muted">
+              <span
+                className="sco-swatch"
+                style={{ background: getSchoolColor(school.id) }}
+              />
+              {school.kind || 'École'}
+            </p>
+            <h1 className="font-display sco-title">{school.name}</h1>
+            <p className="sco-sub">
+              {plural(classes.length, 'classe')} · {plural(pupils, 'élève')} ·{' '}
+              {done} séance{done > 1 ? 's' : ''} faite{done > 1 ? 's' : ''} sur{' '}
+              {total}
+            </p>
+          </div>
+          <div className="sco-actions">
+            {can('cycles', 'edit') && (
+              <button
+                className="btn-secondary"
+                onClick={() => setShowSchoolForm(school)}
+              >
+                <Pencil size={13} />
+                Modifier l'école
+              </button>
+            )}
+            <button
+              className="btn-secondary"
+              disabled={classes.length === 0}
+              onClick={async () => {
+                const logo = await loadUsbLogo();
+                const doc = buildSchoolClassesPdf(
+                  school,
+                  classes,
+                  schoolSessions,
+                  schoolExercises,
+                  logo
+                );
+                doc.save(sanitizeFileName(`Cycles_${school.name}`) + '.pdf');
+              }}
+            >
+              <FileDown size={13} />
+              PDF toutes les classes
+            </button>
+            {can('cycles', 'delete') && (
+              <button
+                className="icon-btn"
+                aria-label="Supprimer l'école"
+                onClick={() =>
+                  setConfirmState({
+                    message: `Supprimer "${school.name}" ? Ses classes, séances, exercices et documents seront perdus.`,
+                    onConfirm: async () => {
+                      await deleteSchool(school.id);
+                      setConfirmState(null);
+                    },
+                  })
+                }
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="sco-split">
+          <div>
+            <h2 className="font-display sco-h2">Classes</h2>
+            <div className="sco-cards">
+              {classes.map((cls) => {
+                const { next, sessions: cs } = scolaireClassCycle(cls.id);
+                const conflict =
+                  next && findSessionConflict(next, schoolSessions, schoolClasses);
+                const nextEx = next
+                  ? schoolExercises.filter((e) => e.sessionId === next.id).length
+                  : 0;
+                let foot;
+                let footTone = '';
+                if (conflict) {
+                  foot = `Chevauche ${conflict.className} le ${formatDateFR(next.date)}`;
+                  footTone = 'red';
+                } else if (next) {
+                  foot = `Prochaine : ${formatDateMonthFR(next.date)}${next.time ? ` à ${next.time}` : ''} · ${
+                    nextEx > 0 ? `${plural(nextEx, 'exercice')} prêt${nextEx > 1 ? 's' : ''}` : 'exercices à prévoir'
+                  }`;
+                  footTone = nextEx > 0 ? 'yellow' : 'warn';
+                } else if (cs.length >= SCOLAIRE_CYCLE_LENGTH) {
+                  foot = 'Cycle terminé';
+                  footTone = 'ok';
+                } else {
+                  foot = cs.length === 0 ? 'Aucune séance programmée' : 'Séances suivantes à programmer';
+                  footTone = 'muted';
+                }
+
+                return (
+                  <button
+                    key={cls.id}
+                    type="button"
+                    className="sco-box sco-card"
+                    onClick={() => openScolaireClass(school.id, cls.id)}
+                  >
+                    <span className="sco-card-top">
+                      <span>
+                        <span className="font-display sco-card-title">{cls.name}</span>
+                        <span className="sco-muted sco-small sco-block">
+                          {[
+                            cls.headcount != null ? `${cls.headcount} élèves` : null,
+                            formatClassCreneau(cls),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || 'Créneau à définir'}
+                        </span>
+                      </span>
+                      <span
+                        className="sco-swatch sco-swatch-lg"
+                        style={{ background: getSchoolColor(school.id) }}
+                      />
+                    </span>
+                    {renderScolaireDots(cls.id)}
+                    <span className={`sco-card-foot sco-tone-${footTone}`}>{foot}</span>
+                  </button>
+                );
+              })}
+              {can('cycles', 'create') && (
+                <button
+                  type="button"
+                  className="sco-add-card"
+                  onClick={() => setShowClassForm('new')}
+                >
+                  <Plus size={15} />
+                  Ajouter une classe
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="sco-side">
+            <div className="sco-box sco-pad">
+              <div className="sco-row-between">
+                <p className="scolaire-label">Convention</p>
+                <span className={`sco-chip sco-chip-${badge.tone}`}>
+                  {badge.label.replace('Convention ', '')}
+                </span>
+              </div>
+              <div className="sco-conv-lines">
+                {school.conventionSentOn && (
+                  <p>Envoyée le {formatDateFR(school.conventionSentOn)}</p>
+                )}
+                {school.conventionSignedOn && (
+                  <p>Signée le {formatDateFR(school.conventionSignedOn)}</p>
+                )}
+                {school.conventionValidUntil && (
+                  <p className="sco-muted">
+                    Valable jusqu'au {formatDateFR(school.conventionValidUntil)}
+                  </p>
+                )}
+                {!school.conventionSentOn &&
+                  !school.conventionSignedOn &&
+                  !school.conventionValidUntil && (
+                    <p className="sco-muted">
+                      Aucune date renseignée. Indique où en est la convention
+                      avec « Modifier l'école ».
+                    </p>
+                  )}
+              </div>
+              <div className="sco-actions sco-mt">
+                {conventionDoc ? (
+                  <a
+                    className="btn-secondary"
+                    href={getDocumentUrl(conventionDoc)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <FileText size={13} />
+                    Voir la convention
+                  </a>
+                ) : (
+                  can('cycles', 'create') && (
+                    <button
+                      className="btn-secondary"
+                      onClick={() => setShowSchoolDocForm({ kind: 'convention' })}
+                    >
+                      <Upload size={13} />
+                      Ajouter le PDF
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            <div className="sco-box sco-pad">
+              <p className="scolaire-label">Contacts</p>
+              {contactLines.length === 0 && !school.address ? (
+                <p className="sco-muted sco-small sco-mt-sm">
+                  Aucun contact. Ajoute-les avec « Modifier l'école ».
+                </p>
+              ) : (
+                <div className="sco-contacts">
+                  {contactLines.map((line, i) => (
+                    <p key={i}>{line}</p>
+                  ))}
+                  {school.address && (
+                    <p className="sco-muted">{school.address}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="sco-box sco-pad-lg">
+          <div className="sco-row-between sco-wrap">
+            <div>
+              <h2 className="font-display sco-h2 sco-h2-flat">
+                Documents échangés avec l'école
+              </h2>
+              <p className="sco-muted sco-small">
+                Convention, projet pédagogique, plannings, listes d'élèves…
+                Ils apparaissent aussi dans la fiche de la classe concernée.
+              </p>
+            </div>
+            {can('cycles', 'create') && (
+              <button
+                className="btn-primary"
+                onClick={() => setShowSchoolDocForm({})}
+              >
+                <Plus size={14} />
+                Ajouter un document
+              </button>
+            )}
+          </div>
+          {docs.length === 0 ? (
+            <p className="sco-muted sco-small sco-mt">Aucun document pour l'instant.</p>
+          ) : (
+            <div className="sco-mt">{docs.map((d) => renderScolaireDocRow(d))}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderScolaireClass() {
+    const cls = selectedClass;
+    const school =
+      selectedSchool || schools.find((s) => s.id === cls.schoolId) || null;
+    const { sessions, next, done, today } = scolaireClassCycle(cls.id);
+    const shown =
+      sessions.find((s) => s.id === selectedSessionId) ||
+      next ||
+      sessions[sessions.length - 1] ||
+      null;
+    const shownIndex = shown ? sessions.findIndex((s) => s.id === shown.id) : -1;
+    const shownState = shown ? schoolSessionState(shown, next?.id, today) : null;
+    const exercises = shown
+      ? sortSchoolExercises(schoolExercises.filter((e) => e.sessionId === shown.id))
+      : [];
+    const slotMinutes = cls.durationMinutes || 60;
+    const usedMinutes = exercises.reduce(
+      (sum, e) => sum + (e.durationMinutes || 0),
+      0
+    );
+    const conflict =
+      shown && findSessionConflict(shown, schoolSessions, schoolClasses);
+    const slots = Math.max(SCOLAIRE_CYCLE_LENGTH, sessions.length);
+    const missing = SCOLAIRE_CYCLE_LENGTH - sessions.length;
+    const docs = schoolDocuments
+      .filter(
+        (d) =>
+          d.schoolId === cls.schoolId && (!d.classId || d.classId === cls.id)
+      )
+      .sort((a, b) =>
+        (b.docDate || b.createdAt || '').localeCompare(a.docDate || a.createdAt || '')
+      );
+    const materials = exercises
+      .map((e) => (e.material || '').trim())
+      .filter((m) => m && m !== '—' && m !== '-');
+    const segColors = ['#4FA3FF', '#FFED00', '#E8A33D', '#5BD08A', '#C792EA', '#FF8A65'];
+    const stateLabel = {
+      done: 'Faite',
+      next: 'Prochaine séance',
+      planned: 'Programmée',
+    }[shownState];
+    const daysToShown = shown ? daysBetweenISO(today, shown.date) : null;
+
+    let clock = shown?.time || '';
+
+    return (
+      <div className="sco">
+        {renderScolaireBack(school ? school.name : 'École', () => {
+          setSelectedClassId(null);
+          setSelectedSessionId(null);
+        })}
+
+        <div className="sco-head">
+          <div>
+            <p className="sco-eyebrow" style={{ color: getSchoolColor(cls.schoolId) }}>
+              {school?.name}
+            </p>
+            <h1 className="font-display sco-title">{cls.name}</h1>
+            <p className="sco-sub">
+              {[
+                cls.headcount != null ? `${cls.headcount} élèves` : null,
+                cls.dayOfWeek
+                  ? `le ${cls.dayOfWeek}${cls.time ? ` à ${cls.time}` : ''}`
+                  : null,
+                cls.durationMinutes
+                  ? `${formatClassDuration(cls.durationMinutes)} par séance`
+                  : null,
+                `${done} séance${done > 1 ? 's' : ''} faite${done > 1 ? 's' : ''} sur ${slots}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <div className="sco-actions">
+            {can('cycles', 'edit') && (
+              <button className="btn-secondary" onClick={() => setShowClassForm(cls)}>
+                <Pencil size={13} />
+                Modifier la classe
+              </button>
+            )}
+            <button
+              className="btn-secondary"
+              disabled={sessions.length === 0}
+              onClick={async () => {
+                const logo = await loadUsbLogo();
+                const doc = buildClassSessionsPdf(
+                  school,
+                  cls,
+                  sessions,
+                  schoolExercises,
+                  logo
+                );
+                doc.save(
+                  sanitizeFileName(`Cycle_${school?.name || ''}_${cls.name}`) + '.pdf'
+                );
+              }}
+            >
+              <FileDown size={13} />
+              PDF du cycle
+            </button>
+            {can('cycles', 'delete') && (
+              <button
+                className="icon-btn"
+                aria-label="Supprimer la classe"
+                onClick={() =>
+                  setConfirmState({
+                    message: `Supprimer la classe "${cls.name}" ? Ses séances et exercices seront perdus.`,
+                    onConfirm: async () => {
+                      await deleteClass(cls.id);
+                      setConfirmState(null);
+                    },
+                  })
+                }
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="sco-box sco-stepper">
+          {Array.from({ length: slots }, (_, i) => {
+            const s = sessions[i];
+            if (!s) {
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  className="sco-step"
+                  disabled={!can('cycles', 'create')}
+                  onClick={() => setShowSessionForm('new')}
+                >
+                  <span className="sco-dot sco-dot-empty sco-dot-lg">{i + 1}</span>
+                  <span className="sco-step-date">+ date</span>
+                </button>
+              );
+            }
+            const state = schoolSessionState(s, next?.id, today);
+            const selected = shown && s.id === shown.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                className={`sco-step ${selected ? 'sco-step-selected' : ''}`}
+                aria-pressed={selected}
+                onClick={() => setSelectedSessionId(s.id)}
+              >
+                <span className={`sco-dot sco-dot-${state} sco-dot-lg`}>{i + 1}</span>
+                <span className="sco-step-date">{formatDateMonthFR(s.date)}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="sco-split sco-split-class">
+          <div className="sco-box sco-pad-lg">
+            {!shown ? (
+              <div className="sco-empty-inline">
+                <p className="sco-muted">
+                  Aucune séance programmée pour cette classe.
+                </p>
+                {can('cycles', 'create') && (
+                  <button className="btn-primary" onClick={() => setShowSessionForm('new')}>
+                    <Plus size={14} />
+                    Programmer la première séance
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="sco-row-between sco-wrap sco-align-start">
+                  <div>
+                    <p className={`sco-eyebrow ${shownState === 'next' ? '' : 'sco-eyebrow-muted'}`}>
+                      Séance {shownIndex + 1} sur {slots} · {stateLabel}
+                      {shownState === 'next' && daysToShown > 0
+                        ? ` · dans ${plural(daysToShown, 'jour')}`
+                        : shownState === 'next' && daysToShown === 0
+                        ? " · aujourd'hui"
+                        : ''}
+                    </p>
+                    <h2 className="font-display sco-session-title">
+                      {shown.title || `Séance du ${formatDateFR(shown.date)}`}
+                    </h2>
+                    <p className="sco-sub">
+                      {[
+                        formatDateLongFR(shown.date),
+                        shown.time
+                          ? `${shown.time} – ${addMinutesToTime(shown.time, slotMinutes)}`
+                          : null,
+                        cls.location || null,
+                        shown.coach ? `encadrant : ${shown.coach}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <div className="sco-actions">
+                    {can('cycles', 'edit') && (
+                      <button
+                        className="btn-secondary"
+                        onClick={() => setShowSessionForm(shown)}
+                      >
+                        <Pencil size={13} />
+                        Modifier
+                      </button>
+                    )}
+                    {can('cycles', 'delete') && (
+                      <button
+                        className="icon-btn"
+                        aria-label="Supprimer la séance"
+                        onClick={() =>
+                          setConfirmState({
+                            message: 'Supprimer cette séance ? Ses exercices seront perdus.',
+                            onConfirm: async () => {
+                              await deleteSession(shown.id);
+                              setConfirmState(null);
+                            },
+                          })
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {conflict && (
+                  <p className="sco-alert sco-alert-red sco-mt">
+                    <AlertTriangle size={14} />
+                    Chevauche {conflict.className} à {conflict.time} le même jour.
+                  </p>
+                )}
+
+                {shown.objective && (
+                  <p className="sco-objective">
+                    <strong>Objectif :</strong> {shown.objective}
+                  </p>
+                )}
+
+                {exercises.length > 0 && (
+                  <div className="sco-timing">
+                    <div className="sco-row-between">
+                      <span className="scolaire-label">
+                        Déroulé · {usedMinutes} min sur {slotMinutes}
+                      </span>
+                      <span
+                        className={`sco-small sco-strong sco-tone-${
+                          usedMinutes === slotMinutes ? 'ok' : usedMinutes > slotMinutes ? 'red' : 'warn'
+                        }`}
+                      >
+                        {usedMinutes === slotMinutes
+                          ? 'Créneau rempli'
+                          : usedMinutes > slotMinutes
+                          ? `${usedMinutes - slotMinutes} min de trop`
+                          : `${slotMinutes - usedMinutes} min libres`}
+                      </span>
+                    </div>
+                    <div className="sco-bar">
+                      {exercises.map((e, i) =>
+                        e.durationMinutes ? (
+                          <span
+                            key={e.id}
+                            title={`${e.title} · ${e.durationMinutes} min`}
+                            style={{
+                              flex: e.durationMinutes,
+                              background: segColors[i % segColors.length],
+                            }}
+                          />
+                        ) : null
+                      )}
+                      {usedMinutes < slotMinutes && (
+                        <span
+                          style={{ flex: slotMinutes - usedMinutes, background: 'var(--line)' }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="sco-exercises">
+                  {exercises.length === 0 && (
+                    <p className="sco-muted sco-small sco-mt">
+                      Aucun exercice pour cette séance. Ajoute-les dans l'ordre :
+                      les horaires se calculent à partir de leur durée.
+                    </p>
+                  )}
+                  {exercises.map((ex, i) => {
+                    const start = clock;
+                    clock = clock && ex.durationMinutes
+                      ? addMinutesToTime(clock, ex.durationMinutes)
+                      : '';
+                    return (
+                      <div key={ex.id} className="sco-ex">
+                        <div className="sco-ex-time">
+                          <span className="font-display sco-ex-clock">
+                            {start || `${i + 1}.`}
+                          </span>
+                          <span className="sco-muted sco-small">
+                            {ex.durationMinutes ? `${ex.durationMinutes} min` : 'durée ?'}
+                          </span>
+                          <span
+                            className="sco-ex-swatch"
+                            style={{ background: segColors[i % segColors.length] }}
+                          />
+                        </div>
+                        <div className="sco-ex-body">
+                          <div className="sco-row-between sco-align-start">
+                            <h3 className="sco-ex-title">{ex.title}</h3>
+                            <div className="sco-ex-tools">
+                              {can('cycles', 'edit') && (
+                                <>
+                                  <button
+                                    className="icon-btn"
+                                    aria-label="Monter"
+                                    disabled={i === 0}
+                                    onClick={() => moveSchoolExercise(exercises, i, -1)}
+                                  >
+                                    <ChevronLeft size={13} style={{ transform: 'rotate(90deg)' }} />
+                                  </button>
+                                  <button
+                                    className="icon-btn"
+                                    aria-label="Descendre"
+                                    disabled={i === exercises.length - 1}
+                                    onClick={() => moveSchoolExercise(exercises, i, 1)}
+                                  >
+                                    <ChevronRight size={13} style={{ transform: 'rotate(90deg)' }} />
+                                  </button>
+                                  <button
+                                    className="icon-btn"
+                                    aria-label="Modifier l'exercice"
+                                    onClick={() => {
+                                      setSelectedSessionId(shown.id);
+                                      setShowExerciseForm(ex);
+                                    }}
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                </>
+                              )}
+                              {can('cycles', 'delete') && (
+                                <button
+                                  className="icon-btn"
+                                  aria-label="Supprimer l'exercice"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      message: `Supprimer "${ex.title}" ?`,
+                                      onConfirm: async () => {
+                                        await deleteExercise(ex.id);
+                                        setConfirmState(null);
+                                      },
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {ex.objective && (
+                            <p className="sco-ex-objective">Objectif : {ex.objective}</p>
+                          )}
+                          {(ex.content || ex.material || ex.variant) && (
+                            <div className="sco-ex-grid">
+                              {ex.content && (
+                                <div>
+                                  <p className="scolaire-label sco-label-sm">Organisation et consignes</p>
+                                  <p className="sco-pre">{ex.content}</p>
+                                </div>
+                              )}
+                              {(ex.material || ex.variant) && (
+                                <div className="sco-ex-side">
+                                  {ex.material && (
+                                    <div>
+                                      <p className="scolaire-label sco-label-sm">Matériel</p>
+                                      <p className="sco-pre">{ex.material}</p>
+                                    </div>
+                                  )}
+                                  {ex.variant && (
+                                    <div>
+                                      <p className="scolaire-label sco-label-sm">Variante</p>
+                                      <p className="sco-pre">{ex.variant}</p>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {can('cycles', 'create') && (
+                  <button
+                    className="sco-add-inline"
+                    onClick={() => {
+                      setSelectedSessionId(shown.id);
+                      setShowExerciseForm('new');
+                    }}
+                  >
+                    <Plus size={14} />
+                    Ajouter un exercice
+                  </button>
+                )}
+
+                <div className="sco-review">
+                  <ScolaireReviewEditor
+                    value={shown.review}
+                    canEdit={can('cycles', 'edit')}
+                    onSave={(text) => saveSessionReview(shown.id, text)}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="sco-side">
+            <div className="sco-box sco-pad">
+              <p className="scolaire-label">La classe</p>
+              <dl className="sco-facts">
+                <dt>Enseignant·e</dt>
+                <dd>{cls.teacher || '—'}</dd>
+                <dt>Effectif</dt>
+                <dd>{cls.headcount != null ? `${cls.headcount} élèves` : '—'}</dd>
+                <dt>Créneau</dt>
+                <dd>{formatClassCreneau(cls) || '—'}</dd>
+                <dt>Lieu</dt>
+                <dd>{cls.location || '—'}</dd>
+                {cls.notes && (
+                  <>
+                    <dt>À savoir</dt>
+                    <dd className="sco-pre">{cls.notes}</dd>
+                  </>
+                )}
+              </dl>
+            </div>
+
+            {missing > 0 && sessions.length > 0 && can('cycles', 'create') && (
+              <div className="sco-box sco-pad">
+                <p className="scolaire-label">Raccourci</p>
+                <p className="sco-strong sco-mt-sm">Programmer les séances restantes</p>
+                <p className="sco-muted sco-small sco-mt-xs">
+                  Une par semaine après la dernière, en sautant les jours
+                  fériés et les vacances scolaires.
+                </p>
+                <button
+                  className="btn-primary sco-mt"
+                  onClick={() => {
+                    const last = sessions[sessions.length - 1];
+                    const [y, m, d] = last.date.split('-').map(Number);
+                    setAutoScheduleOffer({
+                      classId: cls.id,
+                      startDate: dateToISO(new Date(y, m - 1, d + 7)),
+                      time: last.time || null,
+                    });
+                  }}
+                >
+                  <Calendar size={14} />
+                  Programmer {plural(missing, 'séance')}
+                </button>
+              </div>
+            )}
+
+            <div className="sco-box sco-pad">
+              <div className="sco-row-between">
+                <p className="scolaire-label">Documents</p>
+                {can('cycles', 'create') && (
+                  <button
+                    className="sco-link"
+                    onClick={() => setShowSchoolDocForm({ classId: cls.id })}
+                  >
+                    + Ajouter
+                  </button>
+                )}
+              </div>
+              {docs.length === 0 ? (
+                <p className="sco-muted sco-small sco-mt-sm">
+                  Aucun document pour cette classe ou son école.
+                </p>
+              ) : (
+                <div className="sco-mt-sm sco-docs-compact">
+                  {docs.map((d) => renderScolaireDocRow(d, { showClass: false }))}
+                </div>
+              )}
+            </div>
+
+            {shown && (
+              <div className="sco-box sco-pad">
+                <p className="scolaire-label">
+                  Matériel à prévoir · séance {shownIndex + 1}
+                </p>
+                {materials.length === 0 ? (
+                  <p className="sco-muted sco-small sco-mt-sm">
+                    Renseigne le matériel dans chaque exercice : la liste se
+                    construit ici.
+                  </p>
+                ) : (
+                  <ul className="sco-materials">
+                    {materials.map((m, i) => (
+                      <li key={i}>{m}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderScolaire() {
+    if (selectedClass) return renderScolaireClass();
+    if (selectedSchool) return renderScolaireSchool();
+    return renderScolaireHome();
+  }
+
+  /* =====================================================
      RENDER
   ===================================================== */
 
@@ -17837,6 +19651,177 @@ export default function MeleeApp() {
         .melee-app .auth-card .modal-card {
           max-width:none !important;
           padding:28px;
+        }
+
+        /* ---------- Scolaire ---------- */
+
+        .melee-app .sco { display:flex; flex-direction:column; gap:20px; }
+        .melee-app .sco-head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; }
+        .melee-app .sco-eyebrow { display:flex; align-items:center; gap:8px; margin:0; font-size:12px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--pitch); }
+        .melee-app .sco-eyebrow-muted { color:var(--ink-light); }
+        .melee-app h1.font-display.sco-title { margin:6px 0 0; font-size:40px; line-height:1; }
+        .melee-app .sco-sub { margin:8px 0 0; font-size:14px; color:var(--ink-light); }
+        .melee-app .sco-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+        .melee-app .sco-actions a.btn-secondary { text-decoration:none; }
+        .melee-app .sco-back { align-self:flex-start; display:inline-flex; align-items:center; gap:4px; background:none; border:0; padding:4px 0; color:var(--ink-light); font:600 13px Inter,sans-serif; cursor:pointer; }
+        .melee-app .sco-back:hover { color:var(--ink); }
+        .melee-app .sco-box { background:var(--white); border:1px solid var(--line); border-radius:14px; }
+        .melee-app .sco-pad { padding:18px 20px; }
+        .melee-app .sco-pad-lg { padding:20px 24px; }
+        .melee-app .sco-muted { color:var(--ink-light); }
+        .melee-app .sco-small { font-size:12.5px; }
+        .melee-app .sco-strong { font-weight:600; }
+        .melee-app .sco-block { display:block; }
+        .melee-app .sco-mt { margin-top:14px; }
+        .melee-app .sco-mt-sm { margin-top:8px; }
+        .melee-app .sco-mt-xs { margin-top:4px; }
+        .melee-app .sco-row-between { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+        .melee-app .sco-wrap { flex-wrap:wrap; }
+        .melee-app .sco-align-start { align-items:flex-start; }
+        .melee-app .scolaire-label { margin:0; font-size:11.5px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-light); }
+        .melee-app .sco-label-sm { font-size:10px; }
+        .melee-app .sco-h2 { margin:0 0 12px; font-size:20px; }
+        .melee-app .sco-h2-flat { margin:0 0 4px; }
+        .melee-app .sco-swatch { width:10px; height:10px; border-radius:3px; display:inline-block; flex-shrink:0; }
+        .melee-app .sco-swatch-lg { width:12px; height:12px; margin-top:4px; }
+        .melee-app .sco-empty { display:flex; gap:14px; align-items:center; padding:24px; color:var(--ink-light); }
+        .melee-app .sco-empty p { margin:0; }
+        .melee-app .sco-empty-inline { display:flex; flex-direction:column; align-items:flex-start; gap:12px; }
+        .melee-app .sco-empty-inline p { margin:0; }
+        .melee-app .sco-pre { margin:3px 0 0; white-space:pre-wrap; }
+        .melee-app .sco-link { background:none; border:0; padding:0; color:var(--pitch); font:600 13px Inter,sans-serif; cursor:pointer; }
+
+        .melee-app .sco-chip { display:inline-flex; align-items:center; font-size:10.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:4px 8px; border-radius:6px; white-space:nowrap; }
+        .melee-app .sco-chip-ok { background:var(--pitch-tint); color:var(--pitch); }
+        .melee-app .sco-chip-warn { background:var(--amber-tint); color:var(--amber); }
+        .melee-app .sco-chip-red { background:var(--red-tint); color:var(--red); }
+        .melee-app .sco-chip-muted { background:var(--chalk); color:var(--ink-light); }
+        .melee-app .sco-chip-dir-envoye { background:#1C2A3A; color:#7DBBFF; }
+        .melee-app .sco-chip-dir-recu { background:#1A2E22; color:#5BD08A; }
+        .melee-app .sco-chip-dir-interne { background:var(--chalk); color:var(--ink-light); }
+        .melee-app .sco-tone-ok { color:#5BD08A; }
+        .melee-app .sco-tone-yellow { color:var(--pitch); }
+        .melee-app .sco-tone-warn { color:var(--amber); }
+        .melee-app .sco-tone-red { color:var(--red); }
+        .melee-app .sco-tone-muted { color:var(--ink-light); }
+
+        .melee-app .sco-alerts { display:flex; gap:10px; flex-wrap:wrap; }
+        .melee-app .sco-alert { display:inline-flex; align-items:center; gap:8px; border:0; border-radius:10px; padding:10px 14px; font:600 13px Inter,sans-serif; text-align:left; cursor:pointer; margin:0; }
+        .melee-app p.sco-alert { cursor:default; }
+        .melee-app .sco-alert-warn { background:var(--amber-tint); color:var(--amber); }
+        .melee-app .sco-alert-red { background:var(--red-tint); color:var(--red); }
+
+        .melee-app .sco-legend { display:flex; flex-wrap:wrap; gap:8px 18px; font-size:12px; color:var(--ink-light); }
+        .melee-app .sco-legend span { display:inline-flex; align-items:center; gap:6px; }
+        .melee-app .sco-sw { width:14px; height:14px; min-height:0; border-radius:4px; display:inline-block; padding:0; }
+
+        .melee-app .sco-table-wrap { padding:8px 20px 16px; overflow-x:auto; }
+        .melee-app .sco-table { width:100%; border-collapse:collapse; min-width:760px; table-layout:fixed; }
+        .melee-app .sco-table th { padding:10px 4px 2px; font-size:10.5px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-light); text-align:center; }
+        .melee-app .sco-table th.sco-th-class { text-align:left; width:180px; padding-left:0; }
+        .melee-app .sco-table th.sco-th-state { width:70px; }
+        .melee-app .sco-table td { padding:4px; vertical-align:middle; }
+        .melee-app .sco-row { border-top:1px solid var(--line); }
+        .melee-app .sco-row td:first-child { padding-left:0; }
+        .melee-app .sco-row-empty { padding:10px 0 !important; font-size:13px; }
+        .melee-app .sco-school-row { padding:16px 0 6px !important; }
+        .melee-app .sco-school-link { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; background:none; border:0; padding:4px 0; color:var(--ink); cursor:pointer; text-align:left; }
+        .melee-app .sco-school-name { font-size:18px; }
+        .melee-app .sco-school-link .sco-muted { font-size:12px; }
+        .melee-app .sco-open { color:var(--pitch); font-size:13px; font-weight:600; }
+        .melee-app .sco-school-link:hover .sco-school-name { color:var(--pitch); }
+        .melee-app .sco-class-link { display:flex; flex-direction:column; align-items:flex-start; gap:2px; background:none; border:0; padding:6px 0; color:var(--ink); cursor:pointer; text-align:left; font-family:Inter,sans-serif; }
+        .melee-app .sco-class-name { font-weight:700; font-size:14.5px; }
+        .melee-app .sco-class-link:hover .sco-class-name { color:var(--pitch); }
+        .melee-app .sco-cell { width:100%; min-height:48px; border-radius:8px; border:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; font:600 13px Inter,sans-serif; line-height:1.2; cursor:pointer; padding:4px; }
+        .melee-app .sco-cell small { font-size:10.5px; font-weight:500; opacity:.85; }
+        .melee-app .sco-cell-done { background:var(--pitch-tint); color:var(--pitch); }
+        .melee-app .sco-cell-next { background:var(--pitch); color:var(--on-pitch); }
+        .melee-app .sco-cell-planned { background:var(--chalk); color:var(--ink); }
+        .melee-app .sco-cell-conflict { background:var(--red-tint); color:var(--red); }
+        .melee-app .sco-cell-empty { background:transparent; border:1px dashed #3a3a40; color:#7c7a73; }
+        .melee-app button.sco-cell:hover { filter:brightness(1.15); }
+        .melee-app .sco-state { text-align:right; font-size:13px; font-weight:600; color:var(--ink-light); white-space:nowrap; padding-left:10px !important; }
+        .melee-app .sco-state-ok { color:#5BD08A; }
+
+        .melee-app .sco-split { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(0,1fr); gap:20px; align-items:start; }
+        .melee-app .sco-split-class { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+        .melee-app .sco-side { display:flex; flex-direction:column; gap:14px; }
+        .melee-app .sco-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+        .melee-app .sco-card { display:flex; flex-direction:column; text-align:left; padding:18px; color:var(--ink); cursor:pointer; font-family:Inter,sans-serif; transition:.15s; }
+        .melee-app .sco-card:hover { border-color:rgba(255,237,0,.45); transform:translateY(-2px); }
+        .melee-app .sco-card-top { display:flex; justify-content:space-between; gap:8px; }
+        .melee-app .sco-card-title { font-size:24px; line-height:1; }
+        .melee-app .sco-card-foot { margin-top:14px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; font-weight:600; }
+        .melee-app .sco-add-card { min-height:150px; border:1px dashed #3a3a40; border-radius:14px; background:transparent; color:var(--ink-light); font:600 14px Inter,sans-serif; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer; }
+        .melee-app .sco-add-card:hover { color:var(--ink); border-color:var(--ink-light); }
+        .melee-app .sco-dots { display:flex; gap:4px; margin-top:16px; }
+        .melee-app .sco-dot-wrap { flex:1; display:flex; flex-direction:column; align-items:center; gap:5px; min-width:0; }
+        .melee-app .sco-dot { width:32px; height:32px; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font:700 15px 'Barlow Condensed',sans-serif; }
+        .melee-app .sco-dot-lg { width:40px; height:40px; font-size:18px; }
+        .melee-app .sco-dot-done { background:var(--pitch); color:var(--on-pitch); }
+        .melee-app .sco-dot-next { background:var(--pitch-tint); color:var(--pitch); border:2px solid var(--pitch); }
+        .melee-app .sco-dot-planned { background:var(--chalk); color:var(--ink); border:1px solid #3a3a40; }
+        .melee-app .sco-dot-empty { color:#6f6d66; border:1px dashed #6f6d66; }
+        .melee-app .sco-dot-date { font-size:11px; color:var(--ink-light); white-space:nowrap; }
+        .melee-app .sco-conv-lines { margin-top:10px; font-size:14px; line-height:1.55; }
+        .melee-app .sco-conv-lines p, .melee-app .sco-contacts p { margin:0; }
+        .melee-app .sco-contacts { margin-top:10px; font-size:14px; line-height:1.6; display:flex; flex-direction:column; gap:4px; }
+
+        .melee-app .sco-doc { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+        .melee-app .sco-doc-icon { width:36px; height:36px; border-radius:9px; background:var(--chalk); color:var(--ink-light); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+        .melee-app .sco-doc-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+        .melee-app .sco-doc-name { color:var(--ink); font-weight:600; font-size:14px; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .melee-app .sco-doc-name:hover { color:var(--pitch); }
+        .melee-app .sco-docs-compact .sco-doc { flex-wrap:wrap; }
+        .melee-app .sco-docs-compact .sco-doc-icon { width:30px; height:30px; }
+        .melee-app .sco-docs-compact .sco-doc-name { font-size:13px; }
+        .melee-app .sco-docs-compact .sco-chip,
+        .melee-app .sco-docs-compact .icon-btn { display:none; }
+
+        .melee-app .sco-stepper { display:flex; gap:6px; padding:16px 20px; overflow-x:auto; }
+        .melee-app .sco-step { flex:1; min-width:64px; display:flex; flex-direction:column; align-items:center; gap:6px; background:none; border:0; border-radius:10px; padding:6px 4px; cursor:pointer; font-family:Inter,sans-serif; }
+        .melee-app .sco-step:hover { background:var(--chalk); }
+        .melee-app .sco-step-selected { background:var(--chalk); box-shadow:inset 0 -3px 0 var(--pitch); }
+        .melee-app .sco-step-date { font-size:12px; font-weight:600; color:var(--ink-light); }
+        .melee-app .sco-step-selected .sco-step-date { color:var(--pitch); }
+        .melee-app h2.font-display.sco-session-title { margin:6px 0 0; font-size:28px; line-height:1.05; letter-spacing:.03em; }
+        .melee-app .sco-objective { margin:14px 0 0; font-size:14px; line-height:1.5; }
+        .melee-app .sco-objective strong { color:var(--pitch); }
+        .melee-app .sco-timing { margin-top:18px; }
+        .melee-app .sco-bar { display:flex; gap:3px; height:10px; border-radius:5px; overflow:hidden; margin-top:8px; }
+        .melee-app .sco-exercises { margin-top:10px; }
+        .melee-app .sco-ex { display:grid; grid-template-columns:72px minmax(0,1fr); gap:16px; padding:16px 0; border-top:1px solid var(--line); }
+        .melee-app .sco-ex-time { display:flex; flex-direction:column; gap:3px; }
+        .melee-app .sco-ex-clock { font-size:22px; line-height:1; }
+        .melee-app .sco-ex-swatch { width:28px; height:4px; border-radius:2px; margin-top:5px; }
+        .melee-app .sco-ex-title { margin:0; font-size:16px; font-weight:700; }
+        .melee-app .sco-ex-tools { display:flex; gap:4px; flex-shrink:0; }
+        .melee-app .sco-ex-objective { margin:3px 0 0; font-size:13px; font-weight:600; color:var(--pitch); }
+        .melee-app .sco-ex-grid { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:16px; margin-top:10px; font-size:13px; line-height:1.5; color:#D6D4CB; }
+        .melee-app .sco-ex-side { display:flex; flex-direction:column; gap:10px; }
+        .melee-app .sco-add-inline { margin-top:6px; display:inline-flex; align-items:center; gap:8px; padding:10px 14px; border:1px dashed #3a3a40; border-radius:10px; background:transparent; color:var(--ink-light); font:600 13.5px Inter,sans-serif; cursor:pointer; }
+        .melee-app .sco-add-inline:hover { color:var(--ink); border-color:var(--ink-light); }
+        .melee-app .sco-review { margin-top:20px; padding-top:16px; border-top:1px solid var(--line); }
+        .melee-app .sco-facts { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:10px 0 0; font-size:13.5px; }
+        .melee-app .sco-facts dt { color:var(--ink-light); }
+        .melee-app .sco-facts dd { margin:0; }
+        .melee-app .sco-materials { margin:10px 0 0; padding-left:18px; font-size:13.5px; line-height:1.7; }
+        .melee-app .scolaire-form-group { border:1px solid var(--line); border-radius:12px; padding:12px; }
+        .melee-app .scolaire-form-group-title { margin:0 0 8px; font-size:11.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--pitch); }
+
+        @media (max-width: 960px) {
+          .melee-app .sco-split, .melee-app .sco-split-class { grid-template-columns:minmax(0,1fr); }
+        }
+
+        @media (max-width: 640px) {
+          .melee-app h1.font-display.sco-title { font-size:32px; }
+          .melee-app .sco-cards { grid-template-columns:minmax(0,1fr); }
+          .melee-app .sco-ex { grid-template-columns:minmax(0,1fr); gap:6px; }
+          .melee-app .sco-ex-time { flex-direction:row; align-items:baseline; gap:8px; }
+          .melee-app .sco-ex-grid { grid-template-columns:minmax(0,1fr); }
+          .melee-app .sco-table-wrap { padding:6px 12px 12px; }
+          .melee-app .sco-doc { flex-wrap:wrap; }
         }
 
         /* ---------- Évaluations ---------- */
@@ -23694,1045 +25679,9 @@ export default function MeleeApp() {
               );
             })()}
 
-            {/* CYCLES RUGBY : ECOLES */}
+            {/* SCOLAIRE : ACCUEIL › ÉCOLE › CLASSE */}
 
-            {activeTab === 'cycles' &&
-              !selectedSchool && (
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h1 className="font-display text-2xl">
-                      Cycles rugby
-                    </h1>
-
-                    <button
-                      className="btn-primary"
-                      onClick={() =>
-                        setShowSchoolForm('new')
-                      }
-                    >
-                      <Plus size={15} />
-                      Nouvelle école
-                    </button>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  <p
-                    className="text-sm flex items-center gap-2"
-                    style={{
-                      color: 'var(--ink-light)',
-                    }}
-                  >
-                    <Users size={14} />
-                    Effectif total :{' '}
-                    {schoolClasses.reduce(
-                      (sum, c) =>
-                        sum + (c.headcount || 0),
-                      0
-                    )}{' '}
-                    élèves ({schoolClasses.length}{' '}
-                    classe
-                    {schoolClasses.length > 1
-                      ? 's'
-                      : ''}{' '}
-                    ·{' '}
-                    {schoolSessions.length} séance
-                    {schoolSessions.length > 1
-                      ? 's'
-                      : ''}
-                    )
-                  </p>
-
-                  <h2 className="font-display text-lg mt-3">
-                    Planning des séances
-                  </h2>
-
-                  {classPlanningRows.length ===
-                  0 ? (
-                    <p
-                      className="text-sm mt-2"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucune séance programmée pour
-                      l'instant.
-                    </p>
-                  ) : (
-                    <div className="mt-2">
-                      {classPlanningRows.map(
-                        (row) => (
-                          <div
-                            key={row.classId}
-                            className="flex items-center gap-3 py-2"
-                            style={{
-                              borderBottom:
-                                '1px solid var(--line)',
-                            }}
-                          >
-                            <span
-                              style={{
-                                width: 8,
-                                height: 8,
-                                transform:
-                                  'rotate(45deg)',
-                                background:
-                                  getSchoolColor(
-                                    row.schoolId
-                                  ),
-                                display:
-                                  'inline-block',
-                                flexShrink: 0,
-                              }}
-                            />
-
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium truncate">
-                                {row.schoolName} ·{' '}
-                                {row.className}
-                              </p>
-
-                              <div className="flex items-center gap-1 flex-wrap mt-1">
-                                {row.sessions.map(
-                                  (s) => (
-                                    <button
-                                      key={s.id}
-                                      type="button"
-                                      className="pill"
-                                      style={{
-                                        background:
-                                          'var(--chalk)',
-                                        color:
-                                          'var(--ink-light)',
-                                        border:
-                                          'none',
-                                        cursor:
-                                          'pointer',
-                                      }}
-                                      onClick={() => {
-                                        setSelectedSchoolId(
-                                          row.schoolId
-                                        );
-                                        setSelectedClassId(
-                                          row.classId
-                                        );
-                                        setSelectedSessionId(
-                                          s.id
-                                        );
-                                      }}
-                                    >
-                                      {formatDateFR(
-                                        s.date
-                                      )}
-                                      {s.time
-                                        ? ` · ${s.time}`
-                                        : ''}
-                                    </button>
-                                  )
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-
-                  <div className="pitch-divider" />
-
-                  <h2 className="font-display text-lg">
-                    Écoles
-                  </h2>
-
-                  {schools.length === 0 ? (
-                    <p
-                      className="text-sm mt-2"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucune école pour l'instant.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-2">
-                      {schools.map((school) => {
-                        const classCount =
-                          schoolClasses.filter(
-                            (c) =>
-                              c.schoolId ===
-                              school.id
-                          ).length;
-
-                        return (
-                          <div
-                            key={school.id}
-                            className="card"
-                            onClick={() => {
-                              setSelectedSchoolId(
-                                school.id
-                              );
-                              setSelectedClassId(
-                                null
-                              );
-                              setSelectedSessionId(
-                                null
-                              );
-                            }}
-                          >
-                            <h3 className="font-display text-lg flex items-center gap-2">
-                              <School size={16} />
-                              {school.name}
-                            </h3>
-
-                            <p
-                              className="text-xs mt-2"
-                              style={{
-                                color:
-                                  'var(--ink-light)',
-                              }}
-                            >
-                              {classCount}{' '}
-                              classe
-                              {classCount > 1
-                                ? 's'
-                                : ''}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-            {/* CYCLES RUGBY : ECOLE */}
-
-            {activeTab === 'cycles' &&
-              selectedSchool &&
-              !selectedClass && (
-                <div>
-                  <button
-                    className="btn-secondary"
-                    onClick={() =>
-                      setSelectedSchoolId(null)
-                    }
-                  >
-                    <ChevronLeft size={14} />
-                    Écoles
-                  </button>
-
-                  <div className="flex items-start justify-between mt-4">
-                    <div>
-                      <h1 className="font-display text-2xl flex items-center gap-2">
-                        <School size={20} />
-                        {selectedSchool.name}
-                      </h1>
-
-                      <p
-                        className="text-sm flex items-center gap-2 mt-1"
-                        style={{
-                          color: 'var(--ink-light)',
-                        }}
-                      >
-                        <Users size={14} />
-                        {
-                          selectedSchoolClasses.length
-                        }{' '}
-                        classe
-                        {selectedSchoolClasses.length >
-                        1
-                          ? 's'
-                          : ''}{' '}
-                        ·{' '}
-                        {selectedSchoolClasses.reduce(
-                          (sum, c) =>
-                            sum + (c.headcount || 0),
-                          0
-                        )}{' '}
-                        élèves ·{' '}
-                        {
-                          selectedSchoolSessionCount
-                        }{' '}
-                        séance
-                        {selectedSchoolSessionCount >
-                        1
-                          ? 's'
-                          : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setShowSchoolForm(
-                            selectedSchool
-                          )
-                        }
-                      >
-                        <Pencil size={14} />
-                      </button>
-
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setConfirmState({
-                            message: `Supprimer "${selectedSchool.name}" ? Ses classes, séances et exercices seront perdus.`,
-                            onConfirm:
-                              async () => {
-                                await deleteSchool(
-                                  selectedSchool.id
-                                );
-
-                                setConfirmState(
-                                  null
-                                );
-                              },
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <h2 className="font-display text-lg">
-                      Classes
-                    </h2>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="btn-secondary"
-                        disabled={
-                          selectedSchoolClasses.length ===
-                          0
-                        }
-                        onClick={async () => {
-                          const logo = await loadUsbLogo();
-                          const doc =
-                            buildSchoolClassesPdf(
-                              selectedSchool,
-                              selectedSchoolClasses,
-                              schoolSessions,
-                              schoolExercises,
-                              logo
-                            );
-
-                          doc.save(
-                            sanitizeFileName(
-                              `Cycles_${selectedSchool.name}`
-                            ) + '.pdf'
-                          );
-                        }}
-                      >
-                        <FileDown size={13} />
-                        Toutes les classes (PDF)
-                      </button>
-
-                      <button
-                        className="btn-secondary"
-                        onClick={() =>
-                          setShowClassForm('new')
-                        }
-                      >
-                        <Plus size={13} />
-                        Classe
-                      </button>
-                    </div>
-                  </div>
-
-                  {selectedSchoolClasses.length ===
-                  0 ? (
-                    <p
-                      className="text-sm mt-2"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucune classe pour l'instant.
-                    </p>
-                  ) : (
-                    selectedSchoolClasses.map(
-                      (cls) => {
-                        const sessionCount =
-                          schoolSessions.filter(
-                            (s) =>
-                              s.classId === cls.id
-                          ).length;
-
-                        return (
-                          <div
-                            key={cls.id}
-                            className="flex items-center gap-3 py-2"
-                            style={{
-                              borderBottom:
-                                '1px solid var(--line)',
-                              cursor: 'pointer',
-                            }}
-                            onClick={() =>
-                              setSelectedClassId(
-                                cls.id
-                              )
-                            }
-                          >
-                            <div
-                              style={{
-                                width: 34,
-                                height: 34,
-                                borderRadius: 8,
-                                background:
-                                  'var(--tan-tint)',
-                                display: 'flex',
-                                alignItems:
-                                  'center',
-                                justifyContent:
-                                  'center',
-                                flexShrink: 0,
-                              }}
-                            >
-                              <Users
-                                size={16}
-                                color="var(--tan-text)"
-                              />
-                            </div>
-
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium truncate">
-                                {cls.name}
-                              </p>
-
-                              <div className="flex items-center gap-2 flex-wrap mt-1">
-                                {cls.headcount !=
-                                  null && (
-                                  <span
-                                    className="text-xs"
-                                    style={{
-                                      color:
-                                        'var(--ink-light)',
-                                    }}
-                                  >
-                                    {cls.headcount}{' '}
-                                    élèves
-                                  </span>
-                                )}
-
-                                {cls.dayOfWeek && (
-                                  <span
-                                    className="text-xs"
-                                    style={{
-                                      color:
-                                        'var(--ink-light)',
-                                    }}
-                                  >
-                                    {formatClassCreneau(
-                                      cls
-                                    )}
-                                  </span>
-                                )}
-
-                                <span
-                                  className="text-xs"
-                                  style={{
-                                    color:
-                                      'var(--ink-light)',
-                                  }}
-                                >
-                                  {sessionCount}/6
-                                  séances
-                                </span>
-                              </div>
-                            </div>
-
-                            <button
-                              className="icon-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowClassForm(
-                                  cls
-                                );
-                              }}
-                            >
-                              <Pencil size={14} />
-                            </button>
-
-                            <button
-                              className="icon-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmState({
-                                  message: `Supprimer la classe "${cls.name}" ?`,
-                                  onConfirm:
-                                    async () => {
-                                      await deleteClass(
-                                        cls.id
-                                      );
-
-                                      setConfirmState(
-                                        null
-                                      );
-                                    },
-                                });
-                              }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        );
-                      }
-                    )
-                  )}
-                </div>
-              )}
-
-            {/* CYCLES RUGBY : CLASSE */}
-
-            {activeTab === 'cycles' &&
-              selectedClass &&
-              !selectedSession && (
-                <div>
-                  <button
-                    className="btn-secondary"
-                    onClick={() =>
-                      setSelectedClassId(null)
-                    }
-                  >
-                    <ChevronLeft size={14} />
-                    {selectedSchool
-                      ? selectedSchool.name
-                      : 'École'}
-                  </button>
-
-                  <div className="flex items-start justify-between mt-4">
-                    <div>
-                      <h1 className="font-display text-2xl flex items-center gap-2">
-                        <Users size={20} />
-                        {selectedClass.name}
-                      </h1>
-
-                      <div className="flex items-center gap-2 flex-wrap mt-1">
-                        {selectedClass.headcount !=
-                          null && (
-                          <span
-                            className="text-sm"
-                            style={{
-                              color:
-                                'var(--ink-light)',
-                            }}
-                          >
-                            {
-                              selectedClass.headcount
-                            }{' '}
-                            élèves
-                          </span>
-                        )}
-
-                        {selectedClass.dayOfWeek && (
-                          <span
-                            className="text-sm"
-                            style={{
-                              color:
-                                'var(--ink-light)',
-                            }}
-                          >
-                            {formatClassCreneau(
-                              selectedClass
-                            )}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setShowClassForm(
-                            selectedClass
-                          )
-                        }
-                      >
-                        <Pencil size={14} />
-                      </button>
-
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setConfirmState({
-                            message: `Supprimer la classe "${selectedClass.name}" ? Ses séances et exercices seront perdus.`,
-                            onConfirm:
-                              async () => {
-                                await deleteClass(
-                                  selectedClass.id
-                                );
-
-                                setConfirmState(
-                                  null
-                                );
-                              },
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-lg">
-                      Séances (
-                      {
-                        selectedClassSessions.length
-                      }
-                      /6)
-                    </h2>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="btn-secondary"
-                        disabled={
-                          selectedClassSessions.length ===
-                          0
-                        }
-                        onClick={async () => {
-                          const logo = await loadUsbLogo();
-                          const doc =
-                            buildClassSessionsPdf(
-                              selectedSchool,
-                              selectedClass,
-                              selectedClassSessions,
-                              schoolExercises,
-                              logo
-                            );
-
-                          doc.save(
-                            sanitizeFileName(
-                              `Cycle_${selectedSchool.name}_${selectedClass.name}`
-                            ) + '.pdf'
-                          );
-                        }}
-                      >
-                        <FileDown size={13} />
-                        PDF
-                      </button>
-
-                      <button
-                        className="btn-secondary"
-                        onClick={() =>
-                          setShowSessionForm('new')
-                        }
-                      >
-                        <Plus size={13} />
-                        Séance
-                      </button>
-
-                      {selectedClassSessions.length >
-                        0 &&
-                        selectedClassSessions.length <
-                          6 && (
-                          <button
-                            className="btn-secondary"
-                            onClick={() => {
-                              const last =
-                                selectedClassSessions[
-                                  selectedClassSessions.length -
-                                    1
-                                ];
-
-                              const [y, m, d] =
-                                last.date
-                                  .split('-')
-                                  .map(Number);
-
-                              const nextDate =
-                                new Date(
-                                  y,
-                                  m - 1,
-                                  d + 7
-                                );
-
-                              setAutoScheduleOffer({
-                                classId:
-                                  selectedClass.id,
-                                startDate:
-                                  dateToISO(
-                                    nextDate
-                                  ),
-                                time:
-                                  last.time || null,
-                              });
-                            }}
-                          >
-                            <Calendar size={13} />
-                            Planifier la suite
-                          </button>
-                        )}
-                    </div>
-                  </div>
-
-                  {selectedClassSessions.length ===
-                  0 ? (
-                    <p
-                      className="text-sm mt-2"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucune séance pour l'instant.
-                    </p>
-                  ) : (
-                    selectedClassSessions.map(
-                      (sess) => {
-                        const exCount =
-                          schoolExercises.filter(
-                            (e) =>
-                              e.sessionId ===
-                              sess.id
-                          ).length;
-
-                        const conflict =
-                          findSessionConflict(
-                            sess,
-                            schoolSessions,
-                            schoolClasses
-                          );
-
-                        return (
-                          <div
-                            key={sess.id}
-                            className="flex items-center gap-3 py-2"
-                            style={{
-                              borderBottom:
-                                '1px solid var(--line)',
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: 34,
-                                height: 34,
-                                borderRadius: 8,
-                                background:
-                                  conflict
-                                    ? 'rgba(178,58,48,0.15)'
-                                    : 'var(--pitch-tint)',
-                                display: 'flex',
-                                alignItems:
-                                  'center',
-                                justifyContent:
-                                  'center',
-                                flexShrink: 0,
-                                cursor: 'pointer',
-                              }}
-                              onClick={() =>
-                                setSelectedSessionId(
-                                  sess.id
-                                )
-                              }
-                            >
-                              <Calendar
-                                size={16}
-                                color={
-                                  conflict
-                                    ? 'var(--red)'
-                                    : 'var(--pitch-dark)'
-                                }
-                              />
-                            </div>
-
-                            <div
-                              className="flex-1 min-w-0"
-                              style={{
-                                cursor: 'pointer',
-                              }}
-                              onClick={() =>
-                                setSelectedSessionId(
-                                  sess.id
-                                )
-                              }
-                            >
-                              <p
-                                className="text-sm font-medium"
-                                style={{
-                                  color: conflict
-                                    ? 'var(--red)'
-                                    : 'var(--ink)',
-                                }}
-                              >
-                                {formatDateFR(
-                                  sess.date
-                                )}
-                              </p>
-
-                              <div className="flex items-center gap-2 flex-wrap mt-1">
-                                {sess.time && (
-                                  <span
-                                    className="text-xs"
-                                    style={{
-                                      color: conflict
-                                        ? 'var(--red)'
-                                        : 'var(--ink-light)',
-                                    }}
-                                  >
-                                    {sess.time}
-                                  </span>
-                                )}
-
-                                <span
-                                  className="text-xs"
-                                  style={{
-                                    color:
-                                      'var(--ink-light)',
-                                  }}
-                                >
-                                  {exCount}{' '}
-                                  exercice
-                                  {exCount > 1
-                                    ? 's'
-                                    : ''}
-                                </span>
-                              </div>
-
-                              {conflict && (
-                                <p
-                                  className="text-xs mt-1"
-                                  style={{
-                                    color:
-                                      'var(--red)',
-                                  }}
-                                >
-                                  Conflit avec{' '}
-                                  {
-                                    conflict.className
-                                  }{' '}
-                                  à {conflict.time}
-                                </p>
-                              )}
-                            </div>
-
-                            <button
-                              className="icon-btn"
-                              onClick={() =>
-                                setShowSessionForm(
-                                  sess
-                                )
-                              }
-                            >
-                              <Pencil size={14} />
-                            </button>
-
-                            <button
-                              className="icon-btn"
-                              onClick={() =>
-                                setConfirmState({
-                                  message:
-                                    'Supprimer cette séance ? Ses exercices seront perdus.',
-                                  onConfirm:
-                                    async () => {
-                                      await deleteSession(
-                                        sess.id
-                                      );
-
-                                      setConfirmState(
-                                        null
-                                      );
-                                    },
-                                })
-                              }
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        );
-                      }
-                    )
-                  )}
-                </div>
-              )}
-
-            {/* CYCLES RUGBY : SEANCE */}
-
-            {activeTab === 'cycles' &&
-              selectedSession && (
-                <div>
-                  <button
-                    className="btn-secondary"
-                    onClick={() =>
-                      setSelectedSessionId(null)
-                    }
-                  >
-                    <ChevronLeft size={14} />
-                    {selectedClass
-                      ? selectedClass.name
-                      : 'Classe'}
-                  </button>
-
-                  <div className="flex items-start justify-between mt-4">
-                    <div>
-                      <h1 className="font-display text-2xl">
-                        Séance du{' '}
-                        {formatDateFR(
-                          selectedSession.date
-                        )}
-                      </h1>
-
-                      {selectedSession.time && (
-                        <p
-                          className="text-sm mt-1"
-                          style={{
-                            color:
-                              'var(--ink-light)',
-                          }}
-                        >
-                          {selectedSession.time}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setShowSessionForm(
-                            selectedSession
-                          )
-                        }
-                      >
-                        <Pencil size={14} />
-                      </button>
-
-                      <button
-                        className="icon-btn"
-                        onClick={() =>
-                          setConfirmState({
-                            message:
-                              'Supprimer cette séance ? Ses exercices seront perdus.',
-                            onConfirm:
-                              async () => {
-                                await deleteSession(
-                                  selectedSession.id
-                                );
-
-                                setConfirmState(
-                                  null
-                                );
-                              },
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pitch-divider" />
-
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-lg">
-                      Exercices
-                    </h2>
-
-                    <button
-                      className="btn-secondary"
-                      onClick={() =>
-                        setShowExerciseForm('new')
-                      }
-                    >
-                      <Plus size={13} />
-                      Exercice
-                    </button>
-                  </div>
-
-                  {selectedSessionExercises.length ===
-                  0 ? (
-                    <p
-                      className="text-sm mt-2"
-                      style={{
-                        color: 'var(--ink-light)',
-                      }}
-                    >
-                      Aucun exercice pour l'instant.
-                    </p>
-                  ) : (
-                    <div
-                      className="flex flex-col gap-3 mt-2"
-                    >
-                      {selectedSessionExercises.map(
-                        (ex) => (
-                          <div
-                            key={ex.id}
-                            className="card"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="font-display text-base flex items-center gap-2">
-                                <BookOpen
-                                  size={15}
-                                />
-                                {ex.title}
-                              </h3>
-
-                              <div className="flex gap-1">
-                                <button
-                                  className="icon-btn"
-                                  onClick={() =>
-                                    setShowExerciseForm(
-                                      ex
-                                    )
-                                  }
-                                >
-                                  <Pencil
-                                    size={13}
-                                  />
-                                </button>
-
-                                <button
-                                  className="icon-btn"
-                                  onClick={() =>
-                                    setConfirmState({
-                                      message: `Supprimer "${ex.title}" ?`,
-                                      onConfirm:
-                                        async () => {
-                                          await deleteExercise(
-                                            ex.id
-                                          );
-
-                                          setConfirmState(
-                                            null
-                                          );
-                                        },
-                                    })
-                                  }
-                                >
-                                  <Trash2
-                                    size={13}
-                                  />
-                                </button>
-                              </div>
-                            </div>
-
-                            {ex.content && (
-                              <p
-                                className="text-sm mt-2"
-                                style={{
-                                  whiteSpace:
-                                    'pre-wrap',
-                                  color:
-                                    'var(--ink-light)',
-                                }}
-                              >
-                                {ex.content}
-                              </p>
-                            )}
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+            {activeTab === 'cycles' && renderScolaire()}
 
             {/* EDR SEANCE : CATEGORIES */}
 
@@ -25742,6 +26691,7 @@ export default function MeleeApp() {
               ? showSessionForm
               : null
           }
+          defaultTime={selectedClass?.time || ''}
           onSubmit={(data) =>
             saveSession(
               selectedClass.id,
@@ -25796,6 +26746,18 @@ export default function MeleeApp() {
           onCancel={() =>
             setShowExerciseForm(null)
           }
+        />
+      )}
+
+      {showSchoolDocForm && selectedSchool && (
+        <SchoolDocumentFormModal
+          classes={selectedSchoolClasses}
+          defaultClassId={showSchoolDocForm.classId || ''}
+          defaultKind={showSchoolDocForm.kind}
+          onSubmit={(data) =>
+            uploadSchoolDocument(selectedSchool.id, data)
+          }
+          onCancel={() => setShowSchoolDocForm(null)}
         />
       )}
 
