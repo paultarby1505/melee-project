@@ -5445,6 +5445,26 @@ function WeekView({
   );
 }
 
+// Notes sur 10. Les évaluations faites avant le passage sur 10 (notées
+// sur 5, sans le marqueur _scale) sont converties en doublant les notes.
+const EVAL_MAX = 10;
+const EVAL_STEPS = Array.from({ length: EVAL_MAX }, (_, i) => i + 1);
+
+function normalizeEvalScores(raw) {
+  const scores = { ...(raw || {}) };
+  const scale = scores._scale;
+
+  delete scores._scale;
+
+  if (scale === EVAL_MAX) return scores;
+
+  Object.keys(scores).forEach((key) => {
+    if (typeof scores[key] === 'number') scores[key] *= 2;
+  });
+
+  return scores;
+}
+
 const PLAYER_POSITIONS = [
   { id: 'pilier_gauche', num: '1', label: 'Pilier gauche', group: 'Avants' },
   { id: 'talonneur', num: '2', label: 'Talonneur', group: 'Avants' },
@@ -5539,8 +5559,8 @@ function playerInitials(player) {
 }
 
 function scoreTone(value) {
-  if (value >= 4) return 'high';
-  if (value >= 3) return 'mid';
+  if (value >= 8) return 'high';
+  if (value >= 6) return 'mid';
   if (value > 0) return 'low';
   return 'none';
 }
@@ -5579,7 +5599,7 @@ function RadarChart({ data, compare = null, size = 300 }) {
 
   function pointFor(index, value) {
     const angle = -Math.PI / 2 + index * angleStep;
-    const r = (value / 5) * maxRadius;
+    const r = (value / EVAL_MAX) * maxRadius;
 
     return {
       x: center + r * Math.cos(angle),
@@ -5603,7 +5623,7 @@ function RadarChart({ data, compare = null, size = 300 }) {
     (_, levelIdx) =>
       data
         .map((_, i) =>
-          pointFor(i, ((levelIdx + 1) / levels) * 5)
+          pointFor(i, ((levelIdx + 1) / levels) * EVAL_MAX)
         )
         .map((p) => `${p.x},${p.y}`)
         .join(' ')
@@ -5635,7 +5655,7 @@ function RadarChart({ data, compare = null, size = 300 }) {
       ))}
 
       {data.map((_, i) => {
-        const outer = pointFor(i, 5);
+        const outer = pointFor(i, EVAL_MAX);
 
         return (
           <line
@@ -5681,7 +5701,7 @@ function RadarChart({ data, compare = null, size = 300 }) {
       ))}
 
       {data.map((d, i) => {
-        const labelPoint = pointFor(i, 6.5);
+        const labelPoint = pointFor(i, EVAL_MAX * 1.3);
 
         return (
           <g key={i}>
@@ -5722,13 +5742,13 @@ function RadarChart({ data, compare = null, size = 300 }) {
 function StarPicker({ value, onChange }) {
   return (
     <div className="ev-rating" role="radiogroup">
-      {[1, 2, 3, 4, 5].map((n) => (
+      {EVAL_STEPS.map((n) => (
         <button
           type="button"
           key={n}
           role="radio"
           aria-checked={n === value}
-          aria-label={`${n} sur 5`}
+          aria-label={`${n} sur ${EVAL_MAX}`}
           className={`ev-rating-btn${n <= value ? ' on' : ''}${n === value ? ' current' : ''}`}
           onClick={() => onChange(n)}
         >
@@ -5745,7 +5765,7 @@ function ScoreBar({ value, delta = null }) {
       <div className="ev-bar">
         <div
           className={`ev-bar-fill ${scoreTone(value)}`}
-          style={{ width: `${(value / 5) * 100}%` }}
+          style={{ width: `${(value / EVAL_MAX) * 100}%` }}
         />
       </div>
       <span className="ev-bar-value">
@@ -6024,7 +6044,7 @@ function suggestPriorities(scores, themes, exclude = []) {
     theme.subcategories.forEach((sub) => {
       const v = scores?.[sub.id] || 0;
 
-      if (v > 0 && v <= 2 && !taken.has(sub.label.toLowerCase()))
+      if (v > 0 && v <= 4 && !taken.has(sub.label.toLowerCase()))
         items.push({ label: sub.label, value: v });
     })
   );
@@ -6225,7 +6245,7 @@ function EvaluationFormModal({
           })}
 
           <p className="ev-muted" style={{ marginTop: 4 }}>
-            1 = à travailler · 3 = acquis · 5 = excellent
+            1 à 4 = à travailler · 5 à 7 = acquis · 8 à 10 = maîtrisé
           </p>
 
           <section className="ev-theme-block ev-priorities-block">
@@ -6365,10 +6385,42 @@ function EvaluationsListView({
           </h1>
         </div>
 
-        <button className="btn-primary" onClick={onNewPlayer}>
-          <Plus size={14} />
-          Nouveau joueur
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          {evaluations.length > 0 && (
+            <button
+              className="btn-secondary"
+              title="PDF : dernière évaluation de chaque joueur affiché"
+              onClick={() =>
+                downloadEvaluationPdf(
+                  (logo) =>
+                    buildGroupEvaluationsPdf(
+                      filtered,
+                      evaluations.filter((e) =>
+                        filtered.some((p) => p.id === e.playerId)
+                      ),
+                      logo,
+                      [
+                        categoryFilter !== 'all' ? categoryFilter : '',
+                        positionFilter !== 'all'
+                          ? getPosition(positionFilter).label
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    ),
+                  `Evaluations_groupe${categoryFilter !== 'all' ? '_' + categoryFilter : ''}`
+                )
+              }
+            >
+              <FileDown size={14} />
+              PDF du groupe
+            </button>
+          )}
+          <button className="btn-primary" onClick={onNewPlayer}>
+            <Plus size={14} />
+            Nouveau joueur
+          </button>
+        </div>
       </div>
 
       <div className="ev-stats">
@@ -6394,7 +6446,7 @@ function EvaluationsListView({
             {teamAverage !== null
               ? teamAverage.toFixed(1)
               : '–'}
-            <small> / 5</small>
+            <small> / {EVAL_MAX}</small>
           </p>
         </div>
       </div>
@@ -6523,7 +6575,7 @@ function EvaluationsListView({
                           <div
                             className={`ev-bar-fill ${scoreTone(t.value)}`}
                             style={{
-                              height: `${(t.value / 5) * 100}%`,
+                              height: `${(t.value / EVAL_MAX) * 100}%`,
                             }}
                           />
                         </div>
@@ -6549,6 +6601,579 @@ function EvaluationsListView({
       )}
     </div>
   );
+}
+
+/* ---------- PDF des évaluations ---------- */
+
+function evalDateLong(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return `${d} ${MONTHS_FR[m - 1]} ${y}`;
+}
+
+function evalScoreText(v) {
+  return v ? `${Number.isInteger(v) ? v : v.toFixed(1)} / ${EVAL_MAX}` : '–';
+}
+
+function evalDeltaText(delta) {
+  if (delta === null || delta === undefined || Math.abs(delta) < 0.05)
+    return '';
+  return `${delta > 0 ? '+' : ''}${delta.toFixed(1)}`;
+}
+
+function playerPositionsText(player) {
+  return sortPositions(player.positions || [])
+    .map((id) => getPosition(id).label)
+    .join(', ');
+}
+
+function evaluationsSeasonLabel(evaluations) {
+  const seasons = [
+    ...new Set(
+      evaluations
+        .map((e) => seasonOf(e.createdAt.slice(0, 10)))
+        .filter(Boolean)
+    ),
+  ].sort();
+  if (!seasons.length) return seasonOf(todayISO());
+  return seasons.length === 1
+    ? seasons[0]
+    : `${seasons[0]} à ${seasons[seasons.length - 1]}`;
+}
+
+// Radar vectoriel : grille grise, profil jaune, éval. précédente en gris.
+function pdfRadar(doc, { cx, cy, r, data, compare }) {
+  const n = data.length;
+  if (n < 3) return;
+
+  const pt = (i, v) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    const rr = (v / EVAL_MAX) * r;
+    return [cx + rr * Math.cos(a), cy + rr * Math.sin(a)];
+  };
+
+  function polygon(values, style) {
+    const pts = values.map((v, i) => pt(i, v));
+    const deltas = pts
+      .slice(1)
+      .map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]);
+    doc.lines(deltas, pts[0][0], pts[0][1], [1, 1], style, true);
+  }
+
+  doc.setFillColor(252, 240, 196);
+  polygon(data.map((d) => d.value), 'F');
+
+  doc.setLineWidth(0.2);
+  doc.setDrawColor(...PDF_RULE);
+  for (let l = 1; l <= 5; l++) {
+    polygon(
+      data.map(() => (l / 5) * EVAL_MAX),
+      'S'
+    );
+  }
+  data.forEach((_, i) => {
+    const [x, y] = pt(i, EVAL_MAX);
+    doc.line(cx, cy, x, y);
+  });
+
+  if (compare) {
+    doc.setDrawColor(...PDF_MUTED);
+    doc.setLineDashPattern([1, 1], 0);
+    polygon(compare.map((d) => d.value), 'S');
+    doc.setLineDashPattern([], 0);
+  }
+
+  doc.setDrawColor(...PDF_YELLOW);
+  doc.setLineWidth(0.6);
+  polygon(data.map((d) => d.value), 'S');
+  doc.setLineWidth(0.2);
+
+  data.forEach((d, i) => {
+    const [x, y] = pt(i, EVAL_MAX * 1.32);
+    const label = RADAR_LABELS[d.id] || d.label;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...PDF_MUTED);
+    doc.text(label.toUpperCase(), x, y - 1, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...PDF_BLACK);
+    doc.text(d.value ? d.value.toFixed(1) : '–', x, y + 3, {
+      align: 'center',
+    });
+  });
+}
+
+// Petite barre de note dessinée dans une cellule.
+function pdfScoreBar(doc, x, y, w, value) {
+  doc.setFillColor(...PDF_RULE);
+  doc.rect(x, y, w, 2, 'F');
+  if (value > 0) {
+    const tone = scoreTone(value);
+    doc.setFillColor(
+      ...(tone === 'low'
+        ? [220, 80, 70]
+        : tone === 'mid'
+          ? [201, 187, 42]
+          : PDF_YELLOW)
+    );
+    doc.rect(x, y, (w * value) / EVAL_MAX, 2, 'F');
+  }
+}
+
+// Bloc d'une évaluation : résumé, radar, détail par thème, axes de travail.
+function drawEvaluationBlock(doc, y, { player, evaluation, previous, showHeader }) {
+  const { W, H } = pdfPageSize(doc);
+  const M = 12;
+  const width = W - 2 * M;
+  const bottom = H - 16;
+
+  const themeDefs = getEvalThemes(
+    player,
+    evaluation.scores,
+    previous?.scores
+  );
+  const themes = getThemeAverages(evaluation.scores, themeDefs);
+  const prevThemes = previous
+    ? getThemeAverages(previous.scores, themeDefs)
+    : null;
+  const overall = getOverallAverage(evaluation.scores, themeDefs);
+  const prevOverall = previous
+    ? getOverallAverage(previous.scores, themeDefs)
+    : null;
+
+  if (showHeader) {
+    if (y + 40 > bottom) {
+      doc.addPage();
+      y = 14;
+    }
+    y = pdfSectionTitle(
+      doc,
+      y,
+      M,
+      width,
+      `Évaluation du ${evalDateLong(evaluation.createdAt)}`,
+      `Par ${evaluation.evaluatedBy} · ${overall.toFixed(1)} / ${EVAL_MAX}`
+    );
+  }
+
+  // Radar à gauche, tableau des thèmes à droite.
+  const blockH = 84;
+  if (y + blockH > bottom) {
+    doc.addPage();
+    y = 14;
+  }
+  pdfRadar(doc, {
+    cx: M + 42,
+    cy: y + 42,
+    r: 27,
+    data: themes,
+    compare: prevThemes,
+  });
+
+  const tx = M + 92;
+  const tw = width - 92;
+  let ty = y + 2;
+
+  doc.setFillColor(...PDF_BLACK);
+  doc.rect(tx, ty, tw, 14, 'F');
+  doc.setTextColor(...PDF_YELLOW);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('NOTE GLOBALE', tx + 3, ty + 6.2);
+  doc.setFontSize(16);
+  doc.text(`${overall.toFixed(1)} / ${EVAL_MAX}`, tx + tw - 3, ty + 9.8, {
+    align: 'right',
+  });
+  const dOverall =
+    prevOverall !== null ? evalDeltaText(overall - prevOverall) : '';
+  if (dOverall) {
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${dOverall} depuis la précédente`, tx + 3, ty + 11);
+  }
+  ty += 17;
+
+  themes.forEach((t, i) => {
+    const rowH = 6.2;
+    if (i % 2 === 1) {
+      doc.setFillColor(...PDF_ZEBRA);
+      doc.rect(tx, ty, tw, rowH, 'F');
+    }
+    doc.setTextColor(...PDF_BLACK);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(t.label, tx + 2, ty + 4.2);
+    pdfScoreBar(doc, tx + tw - 58, ty + 2.2, 30, t.value);
+    doc.setFont('helvetica', 'bold');
+    doc.text(t.value ? t.value.toFixed(1) : '–', tx + tw - 18, ty + 4.2, {
+      align: 'right',
+    });
+    const d =
+      prevThemes && prevThemes[i].value > 0 && t.value > 0
+        ? evalDeltaText(t.value - prevThemes[i].value)
+        : '';
+    if (d) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(...(d.startsWith('+') ? [40, 140, 80] : [200, 60, 50]));
+      doc.text(d, tx + tw - 2, ty + 4.2, { align: 'right' });
+    }
+    ty += rowH;
+  });
+
+  y = Math.max(y + blockH, ty + 4);
+
+  // Axes de travail.
+  const priorities = evaluation.priorities || [];
+  if (priorities.length) {
+    if (y + 20 > bottom) {
+      doc.addPage();
+      y = 14;
+    }
+    y = pdfSectionTitle(doc, y, M, width, 'Axes de travail prioritaires');
+    priorities.forEach((text, i) => {
+      const lines = doc.splitTextToSize(text, width - 12);
+      const h = Math.max(7, lines.length * 4.2 + 3);
+      if (y + h > bottom) {
+        doc.addPage();
+        y = 14;
+      }
+      doc.setFillColor(...PDF_YELLOW);
+      doc.circle(M + 3.5, y + 3.6, 2.6, 'F');
+      doc.setTextColor(...PDF_BLACK);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.text(String(i + 1), M + 3.5, y + 4.7, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.text(lines, M + 9, y + 4.8);
+      y += h;
+    });
+    y += 4;
+  }
+
+  // Détail des critères, thème par thème, sur deux colonnes.
+  if (y + 20 > bottom) {
+    doc.addPage();
+    y = 14;
+  }
+  y = pdfSectionTitle(doc, y, M, width, 'Détail des critères');
+
+  const colW = (width - 6) / 2;
+  let colY = [y, y];
+
+  themeDefs.forEach((theme, idx) => {
+    const col = colY[0] <= colY[1] ? 0 : 1;
+    const x = M + col * (colW + 6);
+    let cy = colY[col];
+
+    doc.setFontSize(8);
+    const rows = theme.subcategories.map((sub) => ({
+      sub,
+      lines: doc.splitTextToSize(sub.label, colW - 34),
+    }));
+    const blockH =
+      8 + rows.reduce((s, r) => s + Math.max(5.2, r.lines.length * 3.6 + 1.6), 0) + 4;
+
+    if (cy + blockH > bottom) {
+      // Plus de place dans cette colonne : nouvelle page, on repart à gauche.
+      doc.addPage();
+      colY = [14, 14];
+      return drawThemeBlockAt(M, 14, 0);
+    }
+    return drawThemeBlockAt(x, cy, col);
+
+    function drawThemeBlockAt(bx, by, bcol) {
+      doc.setFillColor(...PDF_YELLOW);
+      doc.rect(bx, by, colW, 7, 'F');
+      doc.setTextColor(...PDF_BLACK);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text(theme.label.toUpperCase(), bx + 2, by + 4.8);
+      doc.text(
+        themes[idx].value ? themes[idx].value.toFixed(1) : '–',
+        bx + colW - 2,
+        by + 4.8,
+        { align: 'right' }
+      );
+      let ry = by + 7;
+      rows.forEach(({ sub, lines }, i) => {
+        const h = Math.max(5.2, lines.length * 3.6 + 1.6);
+        if (i % 2 === 1) {
+          doc.setFillColor(...PDF_ZEBRA);
+          doc.rect(bx, ry, colW, h, 'F');
+        }
+        const v = evaluation.scores[sub.id] || 0;
+        doc.setTextColor(...PDF_BLACK);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.text(lines, bx + 2, ry + 3.6);
+        pdfScoreBar(doc, bx + colW - 30, ry + h / 2 - 1, 18, v);
+        doc.setFont('helvetica', 'bold');
+        doc.text(v ? String(v) : '–', bx + colW - 2, ry + 3.6, {
+          align: 'right',
+        });
+        ry += h;
+      });
+      doc.setDrawColor(...PDF_RULE);
+      doc.rect(bx, by, colW, ry - by);
+      colY[bcol] = ry + 4;
+    }
+  });
+
+  return Math.max(colY[0], colY[1]);
+}
+
+function buildEvaluationPdf(player, evaluation, previous, logo) {
+  const doc = new jsPDF({ format: 'a4' });
+
+  let y = pdfDrawBanner(doc, {
+    logo,
+    title: `Évaluation — ${player.firstName} ${player.lastName}`,
+    lines: [
+      [playerMeta(player), playerPositionsText(player)]
+        .filter(Boolean)
+        .join(' · '),
+      `Évalué par ${evaluation.evaluatedBy} le ${evalDateLong(evaluation.createdAt)}`,
+    ],
+  });
+
+  drawEvaluationBlock(doc, y, {
+    player,
+    evaluation,
+    previous,
+    showHeader: false,
+  });
+
+  pdfDrawFooters(doc, {
+    moduleLabel: 'Évaluations',
+    seasonLabel: evaluationsSeasonLabel([evaluation]),
+  });
+
+  return doc;
+}
+
+// Toutes les évaluations d'un joueur : progression puis chaque évaluation.
+function buildPlayerEvaluationsPdf(player, evaluations, logo) {
+  const doc = new jsPDF({ format: 'a4' });
+  const { W } = pdfPageSize(doc);
+  const M = 12;
+  const width = W - 2 * M;
+
+  // Du plus ancien au plus récent pour la progression.
+  const chrono = [...evaluations].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
+  const first = chrono[0];
+  const last = chrono[chrono.length - 1];
+
+  let y = pdfDrawBanner(doc, {
+    logo,
+    title: `Bilan des évaluations — ${player.firstName} ${player.lastName}`,
+    lines: [
+      [playerMeta(player), playerPositionsText(player)]
+        .filter(Boolean)
+        .join(' · '),
+      `${chrono.length} évaluation${chrono.length > 1 ? 's' : ''} · du ${evalDateLong(first.createdAt)} au ${evalDateLong(last.createdAt)}`,
+    ],
+  });
+
+  // Tableau de progression : 6 dernières évaluations au plus.
+  const shown = chrono.slice(-6);
+  const themeDefs = getEvalThemes(
+    player,
+    ...shown.map((e) => e.scores)
+  );
+  const firstW = 52;
+  const evolW = 22;
+  const colW = (width - firstW - evolW) / shown.length;
+
+  const cols = [
+    { key: 'theme', label: 'Thème', w: firstW, bold: true },
+    ...shown.map((e, i) => ({
+      key: `e${i}`,
+      label: formatDateShortFR(e.createdAt.slice(0, 10)),
+      w: colW,
+      right: true,
+    })),
+    { key: 'evol', label: 'Évolution', w: evolW, right: true },
+  ];
+
+  const averages = shown.map((e) => getThemeAverages(e.scores, themeDefs));
+  const rows = themeDefs.map((theme, ti) => {
+    const cells = { theme: theme.label };
+    shown.forEach((_, i) => {
+      const v = averages[i][ti].value;
+      cells[`e${i}`] = v ? v.toFixed(1) : '–';
+    });
+    const vals = averages.map((a) => a[ti].value).filter((v) => v > 0);
+    cells.evol =
+      vals.length > 1 ? evalDeltaText(vals[vals.length - 1] - vals[0]) || '=' : '';
+    return { cells };
+  });
+
+  const overalls = shown.map((e) => getOverallAverage(e.scores, themeDefs));
+  rows.push({
+    kind: 'subtotal',
+    cells: {
+      theme: 'Note globale',
+      ...Object.fromEntries(
+        overalls.map((v, i) => [`e${i}`, v.toFixed(1)])
+      ),
+      evol:
+        overalls.length > 1
+          ? evalDeltaText(overalls[overalls.length - 1] - overalls[0]) || '='
+          : '',
+    },
+  });
+
+  y = pdfSectionTitle(
+    doc,
+    y,
+    M,
+    width,
+    'Progression',
+    chrono.length > shown.length
+      ? `${shown.length} dernières évaluations, notes sur ${EVAL_MAX}`
+      : `Notes sur ${EVAL_MAX}`
+  );
+  y = pdfTable(doc, { x0: M, y, cols, rows });
+
+  // Chaque évaluation, de la plus récente à la plus ancienne.
+  const newestFirst = [...chrono].reverse();
+  const { H } = pdfPageSize(doc);
+  y += 8;
+  newestFirst.forEach((ev, i) => {
+    if (i > 0 || y + 110 > H - 16) {
+      doc.addPage();
+      y = 14;
+    }
+    drawEvaluationBlock(doc, y, {
+      player,
+      evaluation: ev,
+      previous: newestFirst[i + 1] || null,
+      showHeader: true,
+    });
+  });
+
+  pdfDrawFooters(doc, {
+    moduleLabel: 'Évaluations',
+    seasonLabel: evaluationsSeasonLabel(chrono),
+  });
+
+  return doc;
+}
+
+// Tout le groupe : dernière évaluation de chaque joueur, un tableau.
+function buildGroupEvaluationsPdf(players, evaluations, logo, filterLabel) {
+  const doc = new jsPDF({ orientation: 'landscape', format: 'a4' });
+  const { W } = pdfPageSize(doc);
+  const M = 12;
+  const width = W - 2 * M;
+
+  const latest = {};
+  const counts = {};
+  evaluations.forEach((e) => {
+    counts[e.playerId] = (counts[e.playerId] || 0) + 1;
+    if (!latest[e.playerId] || e.createdAt > latest[e.playerId].createdAt)
+      latest[e.playerId] = e;
+  });
+
+  const evaluated = players.filter((p) => latest[p.id]);
+
+  let y = pdfDrawBanner(doc, {
+    logo,
+    title: 'Évaluations — bilan du groupe',
+    lines: [
+      [
+        filterLabel,
+        `${players.length} joueur${players.length > 1 ? 's' : ''}`,
+        `${evaluated.length} évalué${evaluated.length > 1 ? 's' : ''}`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      `Dernière évaluation de chaque joueur, notes sur ${EVAL_MAX}`,
+    ],
+  });
+
+  const themeCols = [...EVAL_THEMES, { id: 'poste', label: 'Poste' }];
+  const fixedW = 46 + 14 + 22 + 18;
+  const themeW = (width - fixedW) / themeCols.length;
+
+  const cols = [
+    { key: 'name', label: 'Joueur', w: 46, bold: true },
+    { key: 'cat', label: 'Cat.', w: 14 },
+    { key: 'date', label: 'Évalué le', w: 22 },
+    ...themeCols.map((t) => ({
+      key: t.id,
+      label: THEME_SHORT_LABELS[t.id] || t.label,
+      w: themeW,
+      right: true,
+    })),
+    { key: 'overall', label: 'Globale', w: 18, right: true, bold: true },
+  ];
+
+  const sorted = [...players].sort((a, b) =>
+    `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+  );
+
+  const rows = sorted.map((p) => {
+    const ev = latest[p.id];
+    const cells = {
+      name: `${p.lastName} ${p.firstName}`,
+      cat: p.category || '',
+      date: ev ? formatDateShortFR(ev.createdAt.slice(0, 10)) : '—',
+    };
+    if (!ev) {
+      themeCols.forEach((t) => (cells[t.id] = ''));
+      cells.overall = '';
+      return { kind: 'empty', cells: { ...cells, date: 'Pas encore évalué' } };
+    }
+    const defs = getEvalThemes(p, ev.scores);
+    const avgs = getThemeAverages(ev.scores, defs);
+    themeCols.forEach((t) => {
+      const a = avgs.find((x) => x.id === t.id);
+      cells[t.id] = a && a.value ? a.value.toFixed(1) : '–';
+    });
+    cells.overall = getOverallAverage(ev.scores, defs).toFixed(1);
+    return { cells };
+  });
+
+  y = pdfTable(doc, {
+    x0: M,
+    y,
+    cols,
+    rows,
+    emptyText: 'Aucun joueur.',
+  });
+
+  const overalls = evaluated.map((p) =>
+    getOverallAverage(latest[p.id].scores, getEvalThemes(p, latest[p.id].scores))
+  );
+  if (overalls.length) {
+    y = pdfTotalRow(doc, {
+      x0: M,
+      y,
+      width,
+      label: `MOYENNE DU GROUPE (${overalls.length} joueur${overalls.length > 1 ? 's' : ''} évalué${overalls.length > 1 ? 's' : ''})`,
+      value: `${(overalls.reduce((a, b) => a + b, 0) / overalls.length).toFixed(1)} / ${EVAL_MAX}`,
+    });
+  }
+
+  pdfDrawFooters(doc, {
+    moduleLabel: 'Évaluations',
+    seasonLabel: evaluationsSeasonLabel(evaluations),
+  });
+
+  return doc;
+}
+
+async function downloadEvaluationPdf(build, fileName) {
+  const logo = await loadUsbLogo();
+  const doc = build(logo);
+  doc.save(sanitizeFileName(fileName) + '.pdf');
 }
 
 function PlayerEvaluationView({
@@ -6656,6 +7281,22 @@ function PlayerEvaluationView({
             <Plus size={14} />
             Nouvelle évaluation
           </button>
+          {evaluations.length > 0 && (
+            <button
+              className="btn-secondary"
+              title="PDF de toutes les évaluations du joueur"
+              onClick={() =>
+                downloadEvaluationPdf(
+                  (logo) =>
+                    buildPlayerEvaluationsPdf(player, evaluations, logo),
+                  `Bilan_evaluations_${player.firstName}_${player.lastName}`
+                )
+              }
+            >
+              <FileDown size={14} />
+              Bilan PDF
+            </button>
+          )}
           <button
             className="icon-btn"
             title="Modifier le joueur"
@@ -6688,26 +7329,50 @@ function PlayerEvaluationView({
             <div className="panel ev-radar-panel">
               <div className="panel-head">
                 <h2 className="font-display">Profil</h2>
-                {previous && (
-                  <span className="ev-legend">
-                    <i className="ev-legend-dash" />
-                    Éval. précédente
-                  </span>
-                )}
+                <div className="flex items-center gap-3">
+                  {previous && (
+                    <span className="ev-legend">
+                      <i className="ev-legend-dash" />
+                      Éval. précédente
+                    </span>
+                  )}
+                  <button
+                    className="btn-secondary"
+                    onClick={() =>
+                      downloadEvaluationPdf(
+                        (logo) =>
+                          buildEvaluationPdf(
+                            player,
+                            viewingEvaluation,
+                            previous,
+                            logo
+                          ),
+                        `Evaluation_${player.firstName}_${player.lastName}_${viewingEvaluation.createdAt.slice(0, 10)}`
+                      )
+                    }
+                  >
+                    <FileDown size={13} />
+                    PDF
+                  </button>
+                </div>
               </div>
 
-              <RadarChart
-                data={themes}
-                compare={previousThemes}
-              />
+              <div className="ev-radar-body">
+              <div className="ev-radar-chart">
+                <RadarChart
+                  data={themes}
+                  compare={previousThemes}
+                />
+              </div>
 
+              <div className="ev-radar-summary">
               <div className="ev-overall">
                 <span
                   className={`ev-overall-value ${scoreTone(overall)}`}
                 >
                   {overall.toFixed(1)}
                 </span>
-                <span className="ev-muted">/ 5</span>
+                <span className="ev-muted">/ {EVAL_MAX}</span>
                 {previousOverall !== null &&
                   Math.abs(overall - previousOverall) >=
                     0.05 && (
@@ -6724,7 +7389,7 @@ function PlayerEvaluationView({
                     </span>
                   )}
               </div>
-              <p className="ev-muted" style={{ textAlign: 'center' }}>
+              <p className="ev-muted">
                 Évalué par {viewingEvaluation.evaluatedBy} le{' '}
                 {formatDateFR(
                   viewingEvaluation.createdAt.slice(0, 10)
@@ -6748,6 +7413,8 @@ function PlayerEvaluationView({
                     </div>
                   </div>
                 )}
+              </div>
+              </div>
             </div>
 
             <div className="panel">
@@ -6755,6 +7422,7 @@ function PlayerEvaluationView({
                 <h2 className="font-display">Détail par thème</h2>
               </div>
 
+              <div className="ev-theme-grid">
               {themeDefs.map((theme, idx) => (
                 <div key={theme.id} className="ev-theme-detail">
                   <div className="ev-theme-detail-head">
@@ -6779,14 +7447,19 @@ function PlayerEvaluationView({
 
                       return (
                         <div key={sub.id} className="ev-theme-sub">
-                          <span>{sub.label}</span>
-                          <span className="ev-dots">
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <i
-                                key={n}
-                                className={n <= v ? `on ${scoreTone(v)}` : ''}
-                              />
-                            ))}
+                          <span className="ev-theme-sub-label">
+                            {sub.label}
+                          </span>
+                          <span className="ev-sub-meter">
+                            <i
+                              className={`ev-bar-fill ${scoreTone(v)}`}
+                              style={{
+                                width: `${(v / EVAL_MAX) * 100}%`,
+                              }}
+                            />
+                          </span>
+                          <span className={`ev-sub-value ${scoreTone(v)}`}>
+                            {v || '–'}
                           </span>
                         </div>
                       );
@@ -6794,6 +7467,7 @@ function PlayerEvaluationView({
                   </div>
                 </div>
               ))}
+              </div>
             </div>
           </div>
 
@@ -6925,6 +7599,26 @@ function PlayerEvaluationView({
                   <span className={`ev-score-badge small ${scoreTone(score)}`}>
                     {score.toFixed(1)}
                   </span>
+
+                  <button
+                    className="icon-btn"
+                    title="PDF de cette évaluation"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      downloadEvaluationPdf(
+                        (logo) =>
+                          buildEvaluationPdf(
+                            player,
+                            ev,
+                            evaluations[i + 1] || null,
+                            logo
+                          ),
+                        `Evaluation_${player.firstName}_${player.lastName}_${ev.createdAt.slice(0, 10)}`
+                      );
+                    }}
+                  >
+                    <FileDown size={12} />
+                  </button>
 
                   <button
                     className="icon-btn"
@@ -11518,7 +12212,7 @@ export default function MeleeApp() {
           (e) => ({
             id: e.id,
             playerId: e.player_id,
-            scores: e.scores || {},
+            scores: normalizeEvalScores(e.scores),
             priorities: Array.isArray(e.priorities)
               ? e.priorities
               : [],
@@ -14608,7 +15302,7 @@ export default function MeleeApp() {
           .insert({
             id: genId(),
             player_id: playerId,
-            scores,
+            scores: { ...scores, _scale: EVAL_MAX },
             priorities,
             evaluated_by: session.displayName,
           });
@@ -16411,10 +17105,52 @@ export default function MeleeApp() {
         }
 
         .melee-app .ev-detail-grid {
-          display:grid;
-          grid-template-columns:minmax(0,5fr) minmax(0,7fr);
+          display:flex;
+          flex-direction:column;
           gap:16px;
           margin-top:16px;
+          min-width:0;
+        }
+
+        .melee-app .ev-detail-grid > .panel {
+          min-width:0;
+        }
+
+        .melee-app .ev-radar-body {
+          display:flex;
+          flex-wrap:wrap;
+          align-items:center;
+          justify-content:center;
+          gap:8px 32px;
+          width:100%;
+        }
+
+        .melee-app .ev-radar-chart {
+          flex:1 1 320px;
+          max-width:460px;
+          min-width:0;
+        }
+
+        .melee-app .ev-radar-chart svg {
+          display:block;
+          width:100%;
+          margin:0 auto;
+        }
+
+        .melee-app .ev-radar-summary {
+          flex:1 1 260px;
+          max-width:420px;
+          min-width:0;
+          display:flex;
+          flex-direction:column;
+          align-items:flex-start;
+          gap:6px;
+        }
+
+        .melee-app .ev-theme-grid {
+          display:grid;
+          grid-template-columns:repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+          gap:12px;
         }
 
         .melee-app .ev-radar-panel {
@@ -16479,12 +17215,11 @@ export default function MeleeApp() {
         }
 
         .melee-app .ev-theme-detail {
-          padding:12px 0;
-          border-bottom:1px solid var(--line);
-        }
-
-        .melee-app .ev-theme-detail:last-child {
-          border-bottom:none;
+          padding:14px 16px;
+          border:1px solid var(--line);
+          border-radius:12px;
+          background:var(--bg);
+          min-width:0;
         }
 
         .melee-app .ev-theme-detail-head {
@@ -16493,28 +17228,63 @@ export default function MeleeApp() {
           gap:14px;
         }
 
+        .melee-app .ev-theme-detail-head {
+          flex-wrap:wrap;
+        }
+
         .melee-app .ev-theme-detail-head > span:first-child {
-          width:130px;
-          flex-shrink:0;
-          font-weight:600;
-          font-size:14px;
+          flex:1 1 100%;
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:17px;
+          letter-spacing:.05em;
+          text-transform:uppercase;
         }
 
         .melee-app .ev-theme-subs {
-          display:grid;
-          grid-template-columns:1fr 1fr;
-          gap:6px 18px;
-          margin-top:10px;
+          display:flex;
+          flex-direction:column;
+          gap:8px;
+          margin-top:12px;
         }
 
         .melee-app .ev-theme-sub {
-          display:flex;
+          display:grid;
+          grid-template-columns:minmax(0,1fr) 56px 22px;
           align-items:center;
-          justify-content:space-between;
-          gap:8px;
+          gap:10px;
           font-size:12.5px;
           color:var(--ink-light);
         }
+
+        .melee-app .ev-theme-sub-label {
+          min-width:0;
+          overflow-wrap:anywhere;
+        }
+
+        .melee-app .ev-sub-meter {
+          height:5px;
+          border-radius:999px;
+          background:var(--line);
+          overflow:hidden;
+          display:block;
+        }
+
+        .melee-app .ev-sub-meter i {
+          display:block;
+          height:100%;
+        }
+
+        .melee-app .ev-sub-value {
+          font-family:'Barlow Condensed',sans-serif;
+          font-weight:700;
+          font-size:15px;
+          text-align:right;
+          color:var(--ink);
+        }
+
+        .melee-app .ev-sub-value.high { color:var(--pitch); }
+        .melee-app .ev-sub-value.low { color:var(--red); }
 
         .melee-app .ev-dots {
           display:inline-flex;
@@ -16887,10 +17657,6 @@ export default function MeleeApp() {
           .melee-app .ev-theme-subs,
           .melee-app .ev-form-grid {
             grid-template-columns:1fr;
-          }
-
-          .melee-app .ev-theme-detail-head > span:first-child {
-            width:96px;
           }
 
           .melee-app .ev-sub-row {
