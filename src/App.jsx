@@ -1423,6 +1423,37 @@ function mapMessageRow(m) {
   };
 }
 
+// Appareil lisible à partir du user-agent (journal des connexions).
+function describeDevice(ua) {
+  if (!ua) return 'Appareil inconnu';
+
+  const os = /iPhone/.test(ua)
+    ? 'iPhone'
+    : /iPad/.test(ua)
+      ? 'iPad'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /Windows/.test(ua)
+          ? 'Windows'
+          : /Mac OS X|Macintosh/.test(ua)
+            ? 'Mac'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : 'Autre';
+
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : '';
+
+  return browser ? `${os} · ${browser}` : os;
+}
+
 const ONLINE_THRESHOLD_MS = 30000;
 
 function isOnline(user) {
@@ -12396,6 +12427,9 @@ export default function MeleeApp() {
   const [resetPasswordUser, setResetPasswordUser] =
     useState(null);
 
+  // Journal des connexions (admin uniquement).
+  const [loginLog, setLoginLog] = useState([]);
+
   const [events, setEvents] = useState([]);
 
   const [showEventForm, setShowEventForm] =
@@ -13629,6 +13663,26 @@ export default function MeleeApp() {
 
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'admin' || session?.role !== 'admin')
+      return;
+
+    (async () => {
+      const { data, error } = await supabase
+        .from('melee_login_log')
+        .select('id, at, username, display_name, user_agent')
+        .order('at', { ascending: false })
+        .limit(50);
+
+      if (error) {
+        console.error(error);
+        return;
+      }
+
+      setLoginLog(data || []);
+    })();
+  }, [activeTab, session?.role]);
 
   async function touchPresence() {
     if (!session) return;
@@ -21469,6 +21523,71 @@ export default function MeleeApp() {
                       </div>
                     );
                   })}
+
+                  <h2 className="font-display text-lg mt-8">
+                    Dernières connexions
+                  </h2>
+
+                  <div className="pitch-divider" />
+
+                  {loginLog.length === 0 ? (
+                    <p
+                      className="text-sm"
+                      style={{
+                        color: 'var(--ink-light)',
+                      }}
+                    >
+                      Aucune connexion enregistrée pour
+                      l'instant.
+                    </p>
+                  ) : (
+                    loginLog.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between py-2 gap-3"
+                        style={{
+                          borderBottom:
+                            '1px solid var(--line)',
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold">
+                            {entry.display_name ||
+                              entry.username ||
+                              'Compte inconnu'}
+                          </p>
+
+                          <p
+                            className="text-xs truncate"
+                            style={{
+                              color:
+                                'var(--ink-light)',
+                            }}
+                          >
+                            {describeDevice(
+                              entry.user_agent
+                            )}
+                          </p>
+                        </div>
+
+                        <p
+                          className="text-xs shrink-0"
+                          style={{
+                            color: 'var(--ink-light)',
+                          }}
+                        >
+                          {new Date(
+                            entry.at
+                          ).toLocaleString('fr-FR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
 
