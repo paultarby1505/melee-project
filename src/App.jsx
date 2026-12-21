@@ -1454,6 +1454,18 @@ const POSITION_CRITERIA = {
     'Couverture du fond',
     'Réception du jeu au pied',
   ],
+  jeune_avant: [
+    'Placement et poussée en mêlée',
+    'Jeu au sol / rucks',
+    'Soutien du porteur',
+    'Percussion près des regroupements',
+  ],
+  jeune_arriere: [
+    'Passe et alignement',
+    'Vitesse / prise d’intervalle',
+    'Jeu au pied',
+    'Placement défensif en ligne',
+  ],
   arriere: [
     'Réception du jeu au pied',
     'Relance / contre-attaque',
@@ -5476,9 +5488,27 @@ const PLAYER_POSITIONS = [
   { id: 'centre', num: '12-13', label: 'Centre', group: 'Trois-quarts' },
   { id: 'ailier', num: '11-14', label: 'Ailier', group: 'Trois-quarts' },
   { id: 'arriere', num: '15', label: 'Arrière', group: 'Trois-quarts' },
+  // Écoles de rugby (M6 à M12) : seulement avant ou arrière.
+  { id: 'jeune_avant', num: '', label: 'Avant', group: 'Jeunes' },
+  { id: 'jeune_arriere', num: '', label: 'Arrière', group: 'Jeunes' },
 ];
 
 const POSITION_GROUPS = ['Avants', 'Trois-quarts'];
+
+// Catégories où l'on choisit seulement « avant » ou « arrière ».
+const SIMPLE_POSITION_CATEGORIES = ['U6', 'U8', 'U10', 'U12'];
+
+function usesSimplePositions(category) {
+  return SIMPLE_POSITION_CATEGORIES.includes(category);
+}
+
+function allowedPositionIds(category) {
+  return PLAYER_POSITIONS.filter((p) =>
+    usesSimplePositions(category)
+      ? p.group === 'Jeunes'
+      : p.group !== 'Jeunes'
+  ).map((p) => p.id);
+}
 
 const RADAR_LABELS = {
   physique: 'Physique',
@@ -5821,11 +5851,24 @@ function PlayerFormModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const simplePositions = usesSimplePositions(category);
+
   function togglePosition(id) {
     setPositions((prev) =>
       prev.includes(id)
         ? prev.filter((p) => p !== id)
-        : [...prev, id]
+        : simplePositions
+          ? [id]
+          : [...prev, id]
+    );
+  }
+
+  function changeCategory(next) {
+    const allowed = allowedPositionIds(next);
+
+    setCategory(next);
+    setPositions((prev) =>
+      prev.filter((id) => allowed.includes(id))
     );
   }
 
@@ -5844,7 +5887,11 @@ function PlayerFormModal({
       lastName: lastName.trim(),
       age: age.trim() || null,
       category,
-      positions: sortPositions(positions),
+      positions: sortPositions(
+        positions.filter((id) =>
+          allowedPositionIds(category).includes(id)
+        )
+      ),
       heightCm: parseMeasure(heightCm),
       weightKg: parseMeasure(weightKg),
     });
@@ -5917,7 +5964,7 @@ function PlayerFormModal({
               <select
                 value={category}
                 onChange={(e) =>
-                  setCategory(e.target.value)
+                  changeCategory(e.target.value)
                 }
               >
                 {PLAYER_CATEGORIES.map((cat) => (
@@ -5962,20 +6009,40 @@ function PlayerFormModal({
           <div>
             <div className="ev-form-label-row">
               <label style={{ margin: 0 }}>
-                Postes joués
+                {simplePositions ? 'Poste' : 'Postes joués'}
               </label>
               <span className="ev-muted">
-                {positions.length
-                  ? `${positions.length} sélectionné${positions.length > 1 ? 's' : ''}`
-                  : 'Plusieurs choix possibles'}
+                {simplePositions
+                  ? 'Avant ou arrière'
+                  : positions.length
+                    ? `${positions.length} sélectionné${positions.length > 1 ? 's' : ''}`
+                    : 'Plusieurs choix possibles'}
               </span>
             </div>
 
-            {POSITION_GROUPS.map((group) => (
+            {positions.some(
+              (id) => !allowedPositionIds(category).includes(id)
+            ) && (
+              <p className="ev-muted" style={{ marginBottom: 8 }}>
+                Ses postes actuels (
+                {positions
+                  .filter(
+                    (id) => !allowedPositionIds(category).includes(id)
+                  )
+                  .map((id) => getPosition(id).label)
+                  .join(', ')}
+                ) ne s'appliquent pas en {category} et seront retirés à
+                l'enregistrement.
+              </p>
+            )}
+
+            {(simplePositions ? ['Jeunes'] : POSITION_GROUPS).map((group) => (
               <div key={group} className="ev-pos-group">
-                <p className="ev-pos-group-title">
-                  {group}
-                </p>
+                {!simplePositions && (
+                  <p className="ev-pos-group-title">
+                    {group}
+                  </p>
+                )}
                 <div className="ev-pos-picker">
                   {PLAYER_POSITIONS.filter(
                     (p) => p.group === group
@@ -5992,9 +6059,11 @@ function PlayerFormModal({
                           togglePosition(pos.id)
                         }
                       >
-                        <span className="ev-pos-num">
-                          {pos.num}
-                        </span>
+                        {pos.num && (
+                          <span className="ev-pos-num">
+                            {pos.num}
+                          </span>
+                        )}
                         {pos.label}
                         {on && <Check size={13} />}
                       </button>
@@ -6487,11 +6556,20 @@ function EvaluationsListView({
             }
           >
             <option value="all">Tous les postes</option>
-            {PLAYER_POSITIONS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.num} · {p.label}
-              </option>
-            ))}
+            <optgroup label="M6 à M12">
+              {PLAYER_POSITIONS.filter((p) => p.group === 'Jeunes').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="M14 et plus">
+              {PLAYER_POSITIONS.filter((p) => p.group !== 'Jeunes').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.num} · {p.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
       )}
@@ -17376,6 +17454,11 @@ export default function MeleeApp() {
           display:flex;
           flex-wrap:wrap;
           gap:6px;
+        }
+
+        .melee-app .ev-pos-option:not(:has(.ev-pos-num)),
+        .melee-app .ev-pos-chip:not(:has(.ev-pos-num)) {
+          padding-left:12px;
         }
 
         .melee-app .ev-pos-option {
