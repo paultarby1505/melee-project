@@ -18,9 +18,7 @@ create table if not exists public.melee_login_log (
   display_name text,
   role text,
   user_agent text,
-  ip text,
-  -- rempli quand l'alerte a été envoyée à l'admin
-  notified_at timestamptz
+  ip text
 );
 
 create index if not exists melee_login_log_at_idx
