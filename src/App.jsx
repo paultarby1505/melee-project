@@ -251,7 +251,6 @@ const EVAL_THEMES = [
     id: 'defense',
     label: 'Défense',
     subcategories: [
-      { id: 'def_plaquage', label: 'Plaquage' },
       {
         id: 'def_placement',
         label: 'Placement défensif',
@@ -6563,12 +6562,7 @@ function EvaluationsListView({
                 />
 
                 {themes ? (
-                  <div
-                    className="ev-mini-themes"
-                    style={{
-                      gridTemplateColumns: `repeat(${themes.length}, 1fr)`,
-                    }}
-                  >
+                  <div className="ev-mini-themes">
                     {themes.map((t) => (
                       <div key={t.id} title={`${t.label} : ${t.value.toFixed(1)}`}>
                         <div className="ev-mini-bar">
@@ -16824,6 +16818,8 @@ export default function MeleeApp() {
         }
 
         .melee-app .ev-player-card {
+          min-width:0;
+          overflow:hidden;
           text-align:left;
           font-family:'Inter',sans-serif;
           color:var(--ink);
@@ -16965,7 +16961,13 @@ export default function MeleeApp() {
           gap:6px;
         }
 
+        .melee-app .ev-mini-themes {
+          grid-template-columns:repeat(5, minmax(0, 1fr));
+          row-gap:10px;
+        }
+
         .melee-app .ev-mini-themes > div {
+          min-width:0;
           display:flex;
           flex-direction:column;
           align-items:center;
@@ -16973,6 +16975,10 @@ export default function MeleeApp() {
         }
 
         .melee-app .ev-mini-themes span {
+          max-width:100%;
+          overflow:hidden;
+          text-overflow:ellipsis;
+          white-space:nowrap;
           font-size:10px;
           font-weight:600;
           letter-spacing:.1em;
