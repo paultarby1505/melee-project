@@ -58,6 +58,7 @@ import {
   Users,
   FileDown,
   UserCog,
+  ShieldCheck,
   Bus,
   Menu,
   ArrowRight,
@@ -208,6 +209,75 @@ const NAV_ITEMS = [
     ],
   },
 ];
+
+/* Droits des comptes éducateurs : une ligne par section du menu.
+   Les mêmes identifiants sont utilisés par les règles d'accès en base
+   (supabase/comptes-educateurs-1.sql, fonction melee_can). */
+const PERMISSION_SECTIONS = [
+  { id: 'projects', label: 'Projets' },
+  { id: 'planning', label: 'Calendrier' },
+  { id: 'gestion-planning', label: 'Gestion planning' },
+  { id: 'docs', label: 'Documents' },
+  { id: 'finance', label: 'Finance' },
+  { id: 'minibus', label: "Gestion de l'entente" },
+  { id: 'evaluations', label: 'Évaluations' },
+  { id: 'seances', label: 'Séance' },
+  { id: 'cycles', label: 'Cycles rugby' },
+];
+
+const PERMISSION_ACTIONS = [
+  { id: 'view', label: 'Voir' },
+  { id: 'create', label: 'Créer' },
+  { id: 'edit', label: 'Modifier' },
+  { id: 'delete', label: 'Supprimer' },
+];
+
+const ROLE_LABELS = {
+  admin: 'Admin',
+  membre: 'Membre',
+  educateur: 'Éducateur',
+};
+
+const MIN_PASSWORD_LENGTH = 8;
+
+// Vrai si la session peut faire `action` dans `section`.
+// Admin et membre : tout. Éducateur : ce qui est coché pour lui.
+function sessionCan(session, section, action = 'view') {
+  if (!session) return false;
+  if (session.role === 'admin' || session.role === 'membre') return true;
+  if (session.role !== 'educateur') return false;
+  return session.permissions?.[section]?.[action] === true;
+}
+
+// Adresse technique Supabase Auth associée à un identifiant Mêlée.
+// Même calcul que supabase/functions/melee-account (authEmail).
+async function authEmail(username) {
+  const data = new TextEncoder().encode(
+    `melee::${username.trim().toLowerCase()}`
+  );
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  const hex = Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `u${hex.slice(0, 40)}@melee-usb.invalid`;
+}
+
+async function callAccountFunction(body) {
+  const { data, error } = await supabase.functions.invoke(
+    'melee-account',
+    { body }
+  );
+  if (error) {
+    let payload = null;
+    try {
+      payload = await error.context?.json?.();
+    } catch {
+      payload = null;
+    }
+    return payload || { error: 'server' };
+  }
+  return data || { error: 'server' };
+}
 
 const PLAYER_CATEGORIES = [
   'U6',
@@ -435,20 +505,6 @@ function generatePassword(length = 10) {
   }
 
   return result;
-}
-
-async function hashPassword(username, password) {
-  const encoder = new TextEncoder();
-
-  const data = encoder.encode(
-    `${username.toLowerCase()}::${password}`
-  );
-
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 function todayISO() {
@@ -4372,10 +4428,144 @@ function TransactionRow({
   );
 }
 
+// Grille des droits d'un éducateur : sections × (voir, créer,
+// modifier, supprimer). Cocher créer / modifier / supprimer coche
+// aussi « voir » ; décocher « voir » retire tout le reste.
+function PermissionsGrid({ value, onChange }) {
+  function toggle(section, action) {
+    const current = value[section] || {};
+    const next = { ...current, [action]: !current[action] };
+
+    if (action === 'view' && !next.view) {
+      next.create = false;
+      next.edit = false;
+      next.delete = false;
+    }
+
+    if (action !== 'view' && next[action]) {
+      next.view = true;
+    }
+
+    onChange({ ...value, [section]: next });
+  }
+
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table
+        className="text-sm"
+        style={{ width: '100%', borderCollapse: 'collapse' }}
+      >
+        <thead>
+          <tr>
+            <th style={{ textAlign: 'left', padding: '6px 4px' }}>
+              Section
+            </th>
+            {PERMISSION_ACTIONS.map((a) => (
+              <th
+                key={a.id}
+                className="text-xs"
+                style={{ padding: '6px 4px', fontWeight: 600 }}
+              >
+                {a.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {PERMISSION_SECTIONS.map((section) => (
+            <tr
+              key={section.id}
+              style={{ borderTop: '1px solid var(--line)' }}
+            >
+              <td style={{ padding: '6px 4px' }}>{section.label}</td>
+              {PERMISSION_ACTIONS.map((a) => (
+                <td
+                  key={a.id}
+                  style={{ textAlign: 'center', padding: '6px 4px' }}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`${section.label} : ${a.label}`}
+                    checked={value[section.id]?.[a.id] === true}
+                    onChange={() => toggle(section.id, a.id)}
+                    style={{ width: 18, height: 18 }}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {value.evaluations?.create && (
+        <p
+          className="text-xs mt-2"
+          style={{ color: 'var(--ink-light)' }}
+        >
+          Évaluations : ce que crée un éducateur est enregistré comme
+          un avis. Il ne voit que ses propres avis, et c'est un admin
+          qui compose et valide l'avis global.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PermissionsModal({ user, onSave, onCancel }) {
+  const [value, setValue] = useState(user.permissions || {});
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    const ok = await onSave(value);
+    setBusy(false);
+    if (ok) onCancel();
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onCancel}>
+      <div
+        className="modal-card"
+        style={{ maxWidth: 560 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          className="icon-btn"
+          style={{ position: 'absolute', top: 14, right: 14 }}
+          onClick={onCancel}
+        >
+          <X size={14} />
+        </button>
+
+        <h3 className="font-display text-lg">
+          Droits de {user.displayName}
+        </h3>
+
+        <p className="text-sm mt-1 mb-3" style={{ color: 'var(--ink-light)' }}>
+          L'éducateur ne voit dans le menu que les sections cochées.
+        </p>
+
+        <PermissionsGrid value={value} onChange={setValue} />
+
+        <div className="flex justify-end gap-2 mt-5">
+          <button className="btn-secondary" onClick={onCancel}>
+            Annuler
+          </button>
+
+          <button className="btn-primary" onClick={save} disabled={busy}>
+            {busy ? 'Enregistrement…' : 'Enregistrer les droits'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function UserFormModal({ existingUsernames, onCreate, onCancel }) {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('membre');
+  const [permissions, setPermissions] = useState({});
   const [password, setPassword] = useState(() => generatePassword());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -4417,6 +4607,7 @@ function UserFormModal({ existingUsernames, onCreate, onCancel }) {
       displayName: displayName.trim() || trimmedUsername,
       password,
       role,
+      permissions: role === 'educateur' ? permissions : {},
     });
 
     setBusy(false);
@@ -4484,7 +4675,11 @@ function UserFormModal({ existingUsernames, onCreate, onCancel }) {
 
   return (
     <div className="modal-overlay" onClick={onCancel}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-card"
+        style={role === 'educateur' ? { maxWidth: 560 } : undefined}
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
           className="icon-btn"
           style={{ position: 'absolute', top: 14, right: 14 }}
@@ -4521,10 +4716,21 @@ function UserFormModal({ existingUsernames, onCreate, onCancel }) {
           <div>
             <label>Rôle</label>
             <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="membre">Membre</option>
+              <option value="membre">Membre (accès à tout sauf l'administration)</option>
+              <option value="educateur">Éducateur (accès limité)</option>
               <option value="admin">Admin</option>
             </select>
           </div>
+
+          {role === 'educateur' && (
+            <div>
+              <label>Droits par section</label>
+              <PermissionsGrid
+                value={permissions}
+                onChange={setPermissions}
+              />
+            </div>
+          )}
 
           <div>
             <label>Mot de passe généré</label>
@@ -4667,9 +4873,9 @@ function BootstrapAdminForm({
       return;
     }
 
-    if (password.length < 4) {
+    if (password.length < MIN_PASSWORD_LENGTH) {
       setError(
-        'Le mot de passe doit faire au moins 4 caractères.'
+        `Le mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères.`
       );
       return;
     }
@@ -4811,11 +5017,41 @@ function LoginForm({
   const [password, setPassword] =
     useState('');
 
-  function submit() {
+  // Première connexion avec un ancien mot de passe trop court :
+  // on demande d'en choisir un nouveau.
+  const [askNewPassword, setAskNewPassword] =
+    useState(false);
+
+  const [newPassword, setNewPassword] =
+    useState('');
+
+  const [localError, setLocalError] =
+    useState('');
+
+  async function submit() {
     if (!username.trim() || !password)
       return;
 
-    onLogin(username.trim(), password);
+    setLocalError('');
+
+    if (askNewPassword) {
+      if (newPassword.length < MIN_PASSWORD_LENGTH) {
+        setLocalError(
+          `Le nouveau mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères.`
+        );
+        return;
+      }
+    }
+
+    const result = await onLogin(
+      username.trim(),
+      password,
+      askNewPassword ? newPassword : ''
+    );
+
+    if (result?.needsNewPassword) {
+      setAskNewPassword(true);
+    }
   }
 
   return (
@@ -4879,12 +5115,41 @@ function LoginForm({
             />
           </div>
 
-          {error && (
+          {askNewPassword && (
+            <div>
+              <p
+                className="text-xs"
+                style={{
+                  color: 'var(--ink-light)',
+                  marginBottom: 6,
+                }}
+              >
+                La connexion a été renforcée : ton mot
+                de passe actuel est trop court. Choisis-en
+                un nouveau d'au moins{' '}
+                {MIN_PASSWORD_LENGTH} caractères.
+              </p>
+
+              <label>Nouveau mot de passe</label>
+
+              <PasswordField
+                value={newPassword}
+                onChange={(e) =>
+                  setNewPassword(e.target.value)
+                }
+                onKeyDown={(e) =>
+                  e.key === 'Enter' && submit()
+                }
+              />
+            </div>
+          )}
+
+          {(localError || error) && (
             <p
               className="text-xs"
               style={{ color: 'var(--red)' }}
             >
-              {error}
+              {localError || error}
             </p>
           )}
         </div>
@@ -4900,7 +5165,9 @@ function LoginForm({
         >
           {busy
             ? 'Connexion…'
-            : 'Se connecter'}
+            : askNewPassword
+              ? 'Enregistrer et se connecter'
+              : 'Se connecter'}
         </button>
       </div>
     </div>
@@ -6185,13 +6452,22 @@ function cleanPriorities(list) {
   return list.map((t) => t.trim()).filter(Boolean);
 }
 
+// mode : evaluation (évaluation officielle), avis (avis d'un
+// éducateur) ou global (avis global composé à partir des avis).
+// opinions : en mode global, les avis affichés à côté de chaque critère.
 function EvaluationFormModal({
   player,
   onSubmit,
   onCancel,
+  mode = 'evaluation',
+  initialScores = null,
+  initialPriorities = null,
+  opinions = [],
 }) {
-  const [scores, setScores] = useState({});
-  const [priorities, setPriorities] = useState([]);
+  const [scores, setScores] = useState(() => initialScores || {});
+  const [priorities, setPriorities] = useState(
+    () => initialPriorities || []
+  );
   const [busy, setBusy] = useState(false);
 
   function setScore(subId, value) {
@@ -6240,7 +6516,11 @@ function EvaluationFormModal({
           </button>
 
           <p className="eyebrow" style={{ fontSize: 11 }}>
-            Nouvelle évaluation
+            {mode === 'avis'
+              ? 'Mon avis'
+              : mode === 'global'
+                ? `Avis global · à partir de ${opinions.length} avis`
+                : 'Nouvelle évaluation'}
           </p>
           <h3 className="font-display text-lg">
             {player.firstName} {player.lastName}
@@ -6248,6 +6528,20 @@ function EvaluationFormModal({
           <p className="ev-muted" style={{ marginTop: 2 }}>
             {playerMeta(player)}
           </p>
+
+          {mode === 'avis' && (
+            <p className="ev-muted" style={{ marginTop: 6 }}>
+              Ton avis reste visible de toi seul et des responsables,
+              qui s'en serviront pour l'évaluation finale.
+            </p>
+          )}
+
+          {mode === 'global' && (
+            <p className="ev-muted" style={{ marginTop: 6 }}>
+              Chaque note est pré-remplie avec la moyenne des avis.
+              Modifie ce que tu veux, puis valide.
+            </p>
+          )}
 
           <div className="ev-progress-row">
             <div className="ev-bar">
@@ -6306,6 +6600,20 @@ function EvaluationFormModal({
                         setScore(sub.id, v)
                       }
                     />
+                    {opinions.length > 0 && (
+                      <span className="ev-opinion-values">
+                        {opinions.map((o) => (
+                          <span
+                            key={o.id}
+                            title={o.evaluatedBy}
+                            className={`ev-opinion-chip ${scoreTone(o.scores[sub.id] || 0)}`}
+                          >
+                            {opinionInitials(o.evaluatedBy)}{' '}
+                            <b>{o.scores[sub.id] || '–'}</b>
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </div>
                 ))}
               </section>
@@ -6350,7 +6658,13 @@ function EvaluationFormModal({
               onClick={submit}
               disabled={busy || !allRated}
             >
-              {busy ? 'Enregistrement…' : 'Enregistrer'}
+              {busy
+                ? 'Enregistrement…'
+                : mode === 'avis'
+                  ? 'Envoyer mon avis'
+                  : mode === 'global'
+                    ? "Valider l'avis global"
+                    : 'Enregistrer'}
             </button>
           </div>
         </div>
@@ -6359,9 +6673,59 @@ function EvaluationFormModal({
   );
 }
 
+function opinionInitials(name) {
+  const parts = String(name || '?')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return (
+    parts
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join('') || '?'
+  );
+}
+
+// Avis global pré-rempli : moyenne arrondie de chaque critère noté,
+// et axes de travail de tous les avis, sans doublon.
+function composeGlobalFromOpinions(opinions) {
+  const sums = {};
+  const counts = {};
+
+  opinions.forEach((o) => {
+    Object.entries(o.scores || {}).forEach(([key, v]) => {
+      if (typeof v !== 'number' || !v) return;
+      sums[key] = (sums[key] || 0) + v;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+  });
+
+  const scores = {};
+  Object.keys(sums).forEach((key) => {
+    scores[key] = Math.min(
+      EVAL_MAX,
+      Math.max(1, Math.round(sums[key] / counts[key]))
+    );
+  });
+
+  const seen = new Set();
+  const priorities = [];
+  opinions.forEach((o) =>
+    (o.priorities || []).forEach((text) => {
+      const k = text.trim().toLowerCase();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      priorities.push(text.trim());
+    })
+  );
+
+  return { scores, priorities };
+}
+
 function EvaluationsListView({
   players,
   evaluations,
+  pendingByPlayer = {},
   onSelectPlayer,
   onNewPlayer,
 }) {
@@ -6484,10 +6848,12 @@ function EvaluationsListView({
               PDF du groupe
             </button>
           )}
+          {onNewPlayer && (
           <button className="btn-primary" onClick={onNewPlayer}>
             <Plus size={14} />
             Nouveau joueur
           </button>
+          )}
         </div>
       </div>
 
@@ -6578,10 +6944,12 @@ function EvaluationsListView({
         <div className="panel ev-empty">
           <Users size={28} />
           <p>Aucun joueur pour l'instant.</p>
+          {onNewPlayer && (
           <button className="btn-primary" onClick={onNewPlayer}>
             <Plus size={14} />
             Ajouter un premier joueur
           </button>
+          )}
         </div>
       ) : filtered.length === 0 ? (
         <p className="ev-muted" style={{ marginTop: 16 }}>
@@ -6664,6 +7032,11 @@ function EvaluationsListView({
                   {info
                     ? `${info.count} évaluation${info.count > 1 ? 's' : ''} · dernière le ${formatDateFR(info.latest.createdAt.slice(0, 10))}`
                     : 'Pas encore évalué'}
+                  {pendingByPlayer[player.id] ? (
+                    <span className="ev-opinion-pill">
+                      {pendingByPlayer[player.id]} avis
+                    </span>
+                  ) : null}
                   <ChevronRight size={14} />
                 </p>
               </button>
@@ -7248,6 +7621,265 @@ async function downloadEvaluationPdf(build, fileName) {
   doc.save(sanitizeFileName(fileName) + '.pdf');
 }
 
+// Avis des éducateurs sur un joueur.
+// - Responsable (admin / membre) : avis en attente côte à côte, choix
+//   des avis à retenir, puis composition de l'avis global.
+// - Éducateur : ses propres avis et leur statut.
+function OpinionsPanel({
+  player,
+  opinions,
+  isReviewer,
+  canDelete,
+  onComposeGlobal,
+  onDeleteOpinion,
+}) {
+  const pending = opinions.filter((o) => o.status === 'en_attente');
+  const integrated = opinions.filter((o) => o.status === 'integre');
+
+  const [selected, setSelected] = useState(() =>
+    pending.map((o) => o.id)
+  );
+  const [showIntegrated, setShowIntegrated] = useState(false);
+
+  const pendingKey = pending.map((o) => o.id).join(',');
+  useEffect(() => {
+    setSelected(pending.map((o) => o.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey]);
+
+  if (!opinions.length) return null;
+
+  const themeDefs = getEvalThemes(
+    player,
+    ...opinions.map((o) => o.scores)
+  );
+
+  function overallOf(o) {
+    return getOverallAverage(o.scores, getEvalThemes(player, o.scores));
+  }
+
+  function themesOf(o) {
+    return getThemeAverages(o.scores, themeDefs);
+  }
+
+  if (!isReviewer) {
+    return (
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-head">
+          <h2 className="font-display">Mes avis</h2>
+          <span className="ev-muted">
+            {opinions.length} avis
+          </span>
+        </div>
+
+        {opinions.map((o) => {
+          const score = overallOf(o);
+          return (
+            <div key={o.id} className="ev-history-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <p className="text-sm font-medium">
+                  {formatDateFR(o.createdAt.slice(0, 10))}
+                </p>
+                <p className="ev-muted">
+                  {o.status === 'integre'
+                    ? "Pris en compte dans l'évaluation"
+                    : 'En attente de validation'}
+                </p>
+              </div>
+
+              <span className={`ev-score-badge small ${scoreTone(score)}`}>
+                {score.toFixed(1)}
+              </span>
+
+              {canDelete && o.status === 'en_attente' && (
+                <button
+                  className="icon-btn"
+                  title="Supprimer cet avis"
+                  onClick={() => onDeleteOpinion(o.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const chosen = pending.filter((o) => selected.includes(o.id));
+  const chosenThemes = chosen.map(themesOf);
+  const preview = chosen.length
+    ? composeGlobalFromOpinions(chosen)
+    : null;
+  const previewThemes = preview
+    ? getThemeAverages(preview.scores, themeDefs)
+    : null;
+
+  function toggle(id) {
+    setSelected((prev) =>
+      prev.includes(id)
+        ? prev.filter((x) => x !== id)
+        : [...prev, id]
+    );
+  }
+
+  return (
+    <div className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-head">
+        <h2 className="font-display">Avis des éducateurs</h2>
+        <span className="ev-muted">
+          {pending.length} en attente
+          {integrated.length > 0 &&
+            ` · ${integrated.length} déjà pris en compte`}
+        </span>
+      </div>
+
+      {pending.length === 0 ? (
+        <p className="ev-muted">Aucun avis en attente.</p>
+      ) : (
+        <>
+          {pending.map((o) => {
+            const score = overallOf(o);
+            return (
+              <label
+                key={o.id}
+                className="ev-history-row"
+                style={{ cursor: 'pointer' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.includes(o.id)}
+                  onChange={() => toggle(o.id)}
+                  style={{ width: 18, height: 18 }}
+                />
+
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p className="text-sm font-medium">
+                    {o.evaluatedBy}
+                  </p>
+                  <p className="ev-muted">
+                    Le {formatDateFR(o.createdAt.slice(0, 10))}
+                    {o.priorities?.length
+                      ? ` · axes : ${o.priorities.join(' ; ')}`
+                      : ''}
+                  </p>
+                </div>
+
+                <span className={`ev-score-badge small ${scoreTone(score)}`}>
+                  {score.toFixed(1)}
+                </span>
+
+                {canDelete && (
+                  <button
+                    className="icon-btn"
+                    title="Supprimer cet avis"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onDeleteOpinion(o.id);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </label>
+            );
+          })}
+
+          {chosen.length > 0 && (
+            <div style={{ overflowX: 'auto', marginTop: 12 }}>
+              <table
+                className="text-sm ev-opinion-table"
+                style={{ width: '100%', borderCollapse: 'collapse' }}
+              >
+                <thead>
+                  <tr>
+                    <th style={{ textAlign: 'left' }}>Thème</th>
+                    {chosen.map((o) => (
+                      <th key={o.id} title={o.evaluatedBy}>
+                        {o.evaluatedBy}
+                      </th>
+                    ))}
+                    <th>Moyenne</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {themeDefs.map((theme, idx) => (
+                    <tr key={theme.id}>
+                      <td>{theme.label}</td>
+                      {chosenThemes.map((t, i) => {
+                        const v =
+                          t.find((x) => x.id === theme.id)?.value || 0;
+                        return (
+                          <td key={chosen[i].id} className={`ev-sub-value ${scoreTone(v)}`}>
+                            {v ? v.toFixed(1) : '–'}
+                          </td>
+                        );
+                      })}
+                      <td className={`ev-sub-value ${scoreTone(previewThemes?.[idx]?.value || 0)}`}>
+                        <b>
+                          {previewThemes?.[idx]?.value
+                            ? previewThemes[idx].value.toFixed(1)
+                            : '–'}
+                        </b>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="flex justify-end mt-4">
+            <button
+              className="btn-primary"
+              disabled={!chosen.length}
+              onClick={() => onComposeGlobal(chosen)}
+            >
+              <Check size={14} />
+              Composer l'avis global
+              {chosen.length ? ` (${chosen.length})` : ''}
+            </button>
+          </div>
+        </>
+      )}
+
+      {integrated.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <button
+            className="link-btn"
+            onClick={() => setShowIntegrated((v) => !v)}
+          >
+            {showIntegrated
+              ? 'Masquer les avis déjà pris en compte'
+              : `Voir les ${integrated.length} avis déjà pris en compte`}
+          </button>
+
+          {showIntegrated &&
+            integrated.map((o) => {
+              const score = overallOf(o);
+              return (
+                <div key={o.id} className="ev-history-row">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p className="text-sm font-medium">
+                      {o.evaluatedBy}
+                    </p>
+                    <p className="ev-muted">
+                      Le {formatDateFR(o.createdAt.slice(0, 10))}
+                    </p>
+                  </div>
+                  <span className={`ev-score-badge small ${scoreTone(score)}`}>
+                    {score.toFixed(1)}
+                  </span>
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PlayerEvaluationView({
   player,
   evaluations,
@@ -7259,6 +7891,13 @@ function PlayerEvaluationView({
   onDeletePlayer,
   onDeleteEvaluation,
   onSavePriorities,
+  opinions = [],
+  isReviewer = true,
+  canCreate = true,
+  canEdit = true,
+  canDelete = true,
+  onComposeGlobal,
+  onDeleteOpinion,
 }) {
   const [editingPriorities, setEditingPriorities] =
     useState(null);
@@ -7341,18 +7980,20 @@ function PlayerEvaluationView({
 
           {player.positions?.length ? (
             <PositionChips positions={player.positions} />
-          ) : (
+          ) : canEdit ? (
             <button className="link-btn" onClick={onEdit}>
               + Ajouter ses postes
             </button>
-          )}
+          ) : null}
         </div>
 
         <div className="ev-hero-actions">
-          <button className="btn-primary" onClick={onNewEvaluation}>
-            <Plus size={14} />
-            Nouvelle évaluation
-          </button>
+          {canCreate && (
+            <button className="btn-primary" onClick={onNewEvaluation}>
+              <Plus size={14} />
+              {isReviewer ? 'Nouvelle évaluation' : 'Donner mon avis'}
+            </button>
+          )}
           {evaluations.length > 0 && (
             <button
               className="btn-secondary"
@@ -7369,31 +8010,52 @@ function PlayerEvaluationView({
               Bilan PDF
             </button>
           )}
-          <button
-            className="icon-btn"
-            title="Modifier le joueur"
-            onClick={onEdit}
-          >
-            <Pencil size={14} />
-          </button>
-          <button
-            className="icon-btn"
-            title="Supprimer le joueur"
-            onClick={onDeletePlayer}
-          >
-            <Trash2 size={14} />
-          </button>
+          {canEdit && (
+            <button
+              className="icon-btn"
+              title="Modifier le joueur"
+              onClick={onEdit}
+            >
+              <Pencil size={14} />
+            </button>
+          )}
+          {canDelete && isReviewer && (
+            <button
+              className="icon-btn"
+              title="Supprimer le joueur"
+              onClick={onDeletePlayer}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
         </div>
       </div>
+
+      <OpinionsPanel
+        player={player}
+        opinions={opinions}
+        isReviewer={isReviewer}
+        canDelete={canDelete}
+        onComposeGlobal={onComposeGlobal}
+        onDeleteOpinion={onDeleteOpinion}
+      />
 
       {!viewingEvaluation ? (
         <div className="panel ev-empty">
           <ClipboardList size={28} />
-          <p>Aucune évaluation pour l'instant.</p>
-          <button className="btn-primary" onClick={onNewEvaluation}>
-            <Plus size={14} />
-            Faire sa première évaluation
-          </button>
+          <p>
+            {isReviewer
+              ? "Aucune évaluation pour l'instant."
+              : "Aucune évaluation validée pour l'instant."}
+          </p>
+          {canCreate && (
+            <button className="btn-primary" onClick={onNewEvaluation}>
+              <Plus size={14} />
+              {isReviewer
+                ? 'Faire sa première évaluation'
+                : 'Donner mon avis'}
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -7466,6 +8128,8 @@ function PlayerEvaluationView({
                 {formatDateFR(
                   viewingEvaluation.createdAt.slice(0, 10)
                 )}
+                {viewingEvaluation.sourceIds?.length > 0 &&
+                  ` · avis global composé à partir de ${viewingEvaluation.sourceIds.length} avis`}
               </p>
 
               {sortedThemes.length > 1 &&
@@ -7548,7 +8212,7 @@ function PlayerEvaluationView({
               <h2 className="font-display">
                 Axes de travail prioritaires
               </h2>
-              {editingPriorities === null && (
+              {editingPriorities === null && canEdit && isReviewer && (
                 <button
                   className="link-btn"
                   onClick={() =>
@@ -7692,16 +8356,18 @@ function PlayerEvaluationView({
                     <FileDown size={12} />
                   </button>
 
-                  <button
-                    className="icon-btn"
-                    title="Supprimer cette évaluation"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteEvaluation(ev.id);
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
+                  {canDelete && isReviewer && (
+                    <button
+                      className="icon-btn"
+                      title="Supprimer cette évaluation"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteEvaluation(ev.id);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -11679,6 +12345,9 @@ export default function MeleeApp() {
   const [authBusy, setAuthBusy] =
     useState(false);
 
+  const [needsBootstrap, setNeedsBootstrap] =
+    useState(false);
+
   const [authError, setAuthError] =
     useState('');
 
@@ -11720,6 +12389,9 @@ export default function MeleeApp() {
 
   const [showUserForm, setShowUserForm] =
     useState(false);
+
+  const [permissionsUser, setPermissionsUser] =
+    useState(null);
 
   const [resetPasswordUser, setResetPasswordUser] =
     useState(null);
@@ -11789,6 +12461,10 @@ export default function MeleeApp() {
     useState(false);
 
   const [selectedPlayerId, setSelectedPlayerId] =
+    useState(null);
+
+  // Avis retenus pour composer l'avis global (null = fermé).
+  const [composeOpinions, setComposeOpinions] =
     useState(null);
 
   const [showEvaluationForm, setShowEvaluationForm] =
@@ -11910,7 +12586,9 @@ export default function MeleeApp() {
       ] = await Promise.all([
         supabase
           .from('users')
-          .select('*')
+          .select(
+            'id, username, display_name, role, permissions, auth_id, created_at, last_seen'
+          )
           .order('created_at', {
             ascending: true,
           }),
@@ -12148,8 +12826,9 @@ export default function MeleeApp() {
             displayName:
               u.display_name,
             role: u.role,
-            passwordHash:
-              u.password_hash,
+            permissions:
+              u.permissions || {},
+            authId: u.auth_id,
             lastSeen: u.last_seen,
           })
         )
@@ -12290,6 +12969,12 @@ export default function MeleeApp() {
               : [],
             evaluatedBy: e.evaluated_by || '',
             createdAt: e.created_at,
+            kind: e.kind || 'evaluation',
+            status: e.status || 'en_attente',
+            authorId: e.author_id || null,
+            sourceIds: Array.isArray(e.source_ids)
+              ? e.source_ids
+              : [],
           })
         )
       );
@@ -12648,6 +13333,8 @@ export default function MeleeApp() {
   }
 
   async function createMinibusTrip(data) {
+    if (denied('minibus', 'create')) return false;
+
     try {
       const { error } = await supabase
         .from('minibus_trips')
@@ -12669,6 +13356,8 @@ export default function MeleeApp() {
   }
 
   async function updateMinibusTrip(id, data) {
+    if (denied('minibus', 'edit')) return false;
+
     try {
       const { error } = await supabase
         .from('minibus_trips')
@@ -12687,6 +13376,8 @@ export default function MeleeApp() {
   }
 
   async function deleteMinibusTrip(id) {
+    if (denied('minibus', 'delete')) return false;
+
     try {
       const { error } = await supabase
         .from('minibus_trips')
@@ -12735,6 +13426,8 @@ export default function MeleeApp() {
   }
 
   async function saveVehicleParams(id, params) {
+    if (denied('minibus', 'edit')) return false;
+
     try {
       const { error } = await supabase
         .from('minibus_vehicles')
@@ -12783,6 +13476,8 @@ export default function MeleeApp() {
   }
 
   async function saveFuelSource({ mode, station, manualPrice }) {
+    if (denied('minibus', 'edit')) return false;
+
     try {
       const prev = fuelSettings || {};
       const updates = {
@@ -12868,43 +13563,110 @@ export default function MeleeApp() {
      SESSION
   ===================================================== */
 
-  useEffect(() => {
-    const saved =
-      localStorage.getItem(
-        'melee_session'
-      );
+  // Compte Mêlée (ligne de la table users) du compte Supabase Auth
+  // connecté. null si la personne connectée n'a pas de compte Mêlée.
+  async function fetchSessionProfile(authUserId) {
+    const { data, error } = await supabase
+      .from('users')
+      .select('username, display_name, role, permissions, auth_id')
+      .eq('auth_id', authUserId)
+      .maybeSingle();
 
-    if (saved) {
-      try {
-        setSession(
-          JSON.parse(saved)
-        );
-      } catch {
-        localStorage.removeItem(
-          'melee_session'
-        );
-      }
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      username: data.username,
+      displayName: data.display_name,
+      role: data.role,
+      permissions: data.permissions || {},
+      authId: data.auth_id,
+    };
+  }
+
+  async function startSession(authUserId) {
+    const profile = await fetchSessionProfile(authUserId);
+
+    if (!profile) {
+      await supabase.auth.signOut();
+      setSession(null);
+      return false;
     }
 
-    loadData().finally(() => {
-      setDataLoaded(true);
-    });
+    setSession(profile);
+    await loadData();
+    return true;
+  }
+
+  useEffect(() => {
+    // Ancienne session (avant Supabase Auth) : plus utilisée.
+    localStorage.removeItem('melee_session');
+
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+
+        if (data.session) {
+          await startSession(data.session.user.id);
+        } else {
+          const { data: needs } = await supabase.rpc(
+            'melee_needs_bootstrap'
+          );
+          setNeedsBootstrap(needs === true);
+        }
+      } catch (error) {
+        console.error(error);
+      } finally {
+        setDataLoaded(true);
+      }
+    })();
+
+    const { data: sub } = supabase.auth.onAuthStateChange(
+      (event) => {
+        if (event === 'SIGNED_OUT') setSession(null);
+      }
+    );
+
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   async function touchPresence() {
     if (!session) return;
 
     try {
-      await supabase
-        .from('users')
-        .update({
-          last_seen: new Date().toISOString(),
-        })
-        .eq('username', session.username);
+      await supabase.rpc('melee_touch_presence');
     } catch (error) {
       console.error(error);
     }
   }
+
+  // Les droits peuvent changer pendant qu'un éducateur est connecté.
+  useEffect(() => {
+    if (!session) return;
+
+    const me = users.find(
+      (u) =>
+        u.username.toLowerCase() ===
+        session.username.toLowerCase()
+    );
+
+    if (
+      me &&
+      (me.role !== session.role ||
+        JSON.stringify(me.permissions || {}) !==
+          JSON.stringify(session.permissions || {}))
+    ) {
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              role: me.role,
+              permissions: me.permissions || {},
+            }
+          : prev
+      );
+    }
+  }, [users]);
 
   useEffect(() => {
     if (!dataLoaded || !session)
@@ -12994,59 +13756,33 @@ export default function MeleeApp() {
     setAuthError('');
 
     try {
-      const exists =
-        users.some(
-          (u) =>
-            u.username.toLowerCase() ===
-            username.toLowerCase()
-        );
+      const result = await callAccountFunction({
+        action: 'bootstrap',
+        username,
+        displayName,
+        password,
+      });
 
-      if (exists) {
+      if (result.error === 'weak_password') {
         setAuthError(
-          'Cet identifiant existe déjà.'
+          `Le mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères.`
         );
-
         setAuthBusy(false);
         return;
       }
 
-      const passwordHash =
-        await hashPassword(
-          username,
-          password
-        );
+      if (!result.ok) throw new Error(result.error);
 
-      const { error } =
-        await supabase
-          .from('users')
-          .insert({
-            username,
-            display_name:
-              displayName,
-            role: 'admin',
-            password_hash:
-              passwordHash,
-          });
+      const { data, error } =
+        await supabase.auth.signInWithPassword({
+          email: await authEmail(username),
+          password,
+        });
 
-      if (error)
-        throw error;
+      if (error) throw error;
 
-      const newSession = {
-        username,
-        displayName,
-        role: 'admin',
-      };
-
-      setSession(newSession);
-
-      localStorage.setItem(
-        'melee_session',
-        JSON.stringify(
-          newSession
-        )
-      );
-
-      await loadData();
+      setNeedsBootstrap(false);
+      await startSession(data.user.id);
     } catch (error) {
       console.error(error);
 
@@ -13058,71 +13794,65 @@ export default function MeleeApp() {
     setAuthBusy(false);
   }
 
+  // newPassword : demandé à la première connexion quand l'ancien mot
+  // de passe est trop court pour la nouvelle connexion.
   async function handleLogin(
     username,
-    password
+    password,
+    newPassword = ''
   ) {
     setAuthBusy(true);
     setAuthError('');
 
     try {
-      const { data, error } =
-        await supabase
-          .from('users')
-          .select('*')
-          .ilike(
-            'username',
-            username
-          )
-          .maybeSingle();
+      const email = await authEmail(username);
 
-      if (error)
-        throw error;
+      let { data, error } =
+        await supabase.auth.signInWithPassword({
+          email,
+          password: newPassword || password,
+        });
 
-      if (!data) {
+      if (error) {
+        // Compte créé avec l'ancienne connexion : on le bascule sur
+        // Supabase Auth en vérifiant l'ancien mot de passe.
+        const migrated = await callAccountFunction({
+          action: 'migrate',
+          username,
+          password,
+          newPassword: newPassword || undefined,
+        });
+
+        if (migrated.error === 'weak_password') {
+          setAuthError('');
+          setAuthBusy(false);
+          return { needsNewPassword: true };
+        }
+
+        if (!migrated.ok) {
+          setAuthError(
+            'Identifiant ou mot de passe incorrect.'
+          );
+          setAuthBusy(false);
+          return {};
+        }
+
+        ({ data, error } =
+          await supabase.auth.signInWithPassword({
+            email,
+            password: newPassword || password,
+          }));
+
+        if (error) throw error;
+      }
+
+      const ok = await startSession(data.user.id);
+
+      if (!ok) {
         setAuthError(
           'Identifiant ou mot de passe incorrect.'
         );
-
-        setAuthBusy(false);
-        return;
       }
-
-      const hash =
-        await hashPassword(
-          data.username,
-          password
-        );
-
-      if (
-        hash !== data.password_hash
-      ) {
-        setAuthError(
-          'Identifiant ou mot de passe incorrect.'
-        );
-
-        setAuthBusy(false);
-        return;
-      }
-
-      const newSession = {
-        username:
-          data.username,
-        displayName:
-          data.display_name,
-        role: data.role,
-      };
-
-      setSession(newSession);
-
-      localStorage.setItem(
-        'melee_session',
-        JSON.stringify(
-          newSession
-        )
-      );
-
-      await loadData();
     } catch (error) {
       console.error(error);
 
@@ -13132,15 +13862,18 @@ export default function MeleeApp() {
     }
 
     setAuthBusy(false);
+    return {};
   }
 
-  function handleLogout() {
+  async function handleLogout() {
     setSession(null);
     setShowUserMenu(false);
 
-    localStorage.removeItem(
-      'melee_session'
-    );
+    try {
+      await supabase.auth.signOut();
+    } catch (error) {
+      console.error(error);
+    }
 
     setActiveTab('home');
     setSelectedProjectId(null);
@@ -13155,30 +13888,24 @@ export default function MeleeApp() {
     displayName,
     password,
     role,
+    permissions,
   }) {
-    const passwordHash =
-      await hashPassword(
-        username,
-        password
-      );
+    const result = await callAccountFunction({
+      action: 'create-user',
+      username,
+      displayName,
+      password,
+      role,
+      permissions,
+    });
 
-    const { error } =
-      await supabase
-        .from('users')
-        .insert({
-          username,
-          display_name:
-            displayName,
-          role,
-          password_hash:
-            passwordHash,
-        });
-
-    if (error) {
-      console.error(error);
+    if (!result.ok) {
+      console.error(result);
 
       showToast(
-        "Impossible de créer le compte."
+        result.error === 'exists'
+          ? 'Cet identifiant existe déjà.'
+          : "Impossible de créer le compte."
       );
       return false;
     }
@@ -13190,6 +13917,33 @@ export default function MeleeApp() {
     );
 
     return true;
+  }
+
+  async function updateUserPermissions(
+    username,
+    permissions
+  ) {
+    try {
+      const { error } =
+        await supabase
+          .from('users')
+          .update({ permissions })
+          .eq('username', username);
+
+      if (error) throw error;
+
+      await loadData();
+
+      showToast('Droits mis à jour.');
+      return true;
+    } catch (error) {
+      console.error(error);
+
+      showToast(
+        'Impossible de modifier les droits.'
+      );
+      return false;
+    }
   }
 
   async function updateUserRole(
@@ -13237,29 +13991,18 @@ export default function MeleeApp() {
     username,
     newPassword
   ) {
-    try {
-      const passwordHash =
-        await hashPassword(
-          username,
-          newPassword
-        );
+    const result = await callAccountFunction({
+      action: 'reset-password',
+      username,
+      password: newPassword,
+    });
 
-      const { error } =
-        await supabase
-          .from('users')
-          .update({
-            password_hash:
-              passwordHash,
-          })
-          .eq('username', username);
-
-      if (error) throw error;
-
+    if (result.ok) {
       showToast(
         'Mot de passe réinitialisé.'
       );
-    } catch (error) {
-      console.error(error);
+    } else {
+      console.error(result);
 
       showToast(
         "Impossible de réinitialiser le mot de passe."
@@ -13296,13 +14039,12 @@ export default function MeleeApp() {
     }
 
     try {
-      const { error } =
-        await supabase
-          .from('users')
-          .delete()
-          .eq('username', username);
+      const result = await callAccountFunction({
+        action: 'delete-user',
+        username,
+      });
 
-      if (error) throw error;
+      if (!result.ok) throw new Error(result.error);
 
       await loadData();
 
@@ -13321,6 +14063,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function saveProject(data) {
+    if (denied('projects', editingProject ? 'edit' : 'create')) return false;
+
     try {
       if (editingProject) {
         const { error } =
@@ -13392,6 +14136,8 @@ export default function MeleeApp() {
   }
 
   async function deleteProject(id) {
+    if (denied('projects', 'delete')) return false;
+
     try {
       await supabase
         .from('tasks')
@@ -13427,6 +14173,8 @@ export default function MeleeApp() {
     projectId,
     data
   ) {
+    if (denied('projects', 'create')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13465,6 +14213,8 @@ export default function MeleeApp() {
   }
 
   async function updateTask(taskId, data) {
+    if (denied('projects', 'edit')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13494,6 +14244,8 @@ export default function MeleeApp() {
   }
 
   async function addTaskComment(taskId, text) {
+    if (denied('projects', 'create')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13520,6 +14272,8 @@ export default function MeleeApp() {
   async function toggleTaskStatus(
     task
   ) {
+    if (denied('projects', 'edit')) return false;
+
     const index =
       STATUS_ORDER.indexOf(
         task.status
@@ -13557,6 +14311,8 @@ export default function MeleeApp() {
   }
 
   async function deleteTask(id) {
+    if (denied('projects', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13585,6 +14341,8 @@ export default function MeleeApp() {
     projectId,
     name
   ) {
+    if (denied('projects', 'create')) return false;
+
     try {
       const position = workflowBoards.filter(
         (b) => b.projectId === projectId
@@ -13622,6 +14380,8 @@ export default function MeleeApp() {
     boardId,
     name
   ) {
+    if (denied('projects', 'edit')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13644,6 +14404,8 @@ export default function MeleeApp() {
   }
 
   async function deleteWorkflowBoard(boardId) {
+    if (denied('projects', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -13686,6 +14448,8 @@ export default function MeleeApp() {
     projectId,
     task
   ) {
+    if (denied('projects', 'edit')) return false;
+
     const existing = workflowNodes.find(
       (n) =>
         n.boardId === boardId &&
@@ -13732,6 +14496,8 @@ export default function MeleeApp() {
     boardId,
     projectId
   ) {
+    if (denied('projects', 'create')) return false;
+
     try {
       const pos = nextWorkflowNodePosition(
         boardId
@@ -13767,6 +14533,8 @@ export default function MeleeApp() {
     nodeId,
     content
   ) {
+    if (denied('projects', 'edit')) return false;
+
     setWorkflowNodes((prev) =>
       prev.map((n) =>
         n.id === nodeId
@@ -13797,6 +14565,8 @@ export default function MeleeApp() {
     posX,
     posY
   ) {
+    if (denied('projects', 'edit')) return false;
+
     setWorkflowNodes((prev) =>
       prev.map((n) =>
         n.id === nodeId
@@ -13826,6 +14596,8 @@ export default function MeleeApp() {
   }
 
   async function removeWorkflowNode(nodeId) {
+    if (denied('projects', 'delete')) return false;
+
     const previousNodes = workflowNodes;
     const previousEdges = workflowEdges;
 
@@ -13866,6 +14638,8 @@ export default function MeleeApp() {
     targetId,
     boardId
   ) {
+    if (denied('projects', 'create')) return false;
+
     const tempEdge = {
       id: genId(),
       projectId: selectedProjectId,
@@ -13908,6 +14682,8 @@ export default function MeleeApp() {
   }
 
   async function deleteWorkflowEdge(edgeId) {
+    if (denied('projects', 'delete')) return false;
+
     const previousEdges = workflowEdges;
 
     setWorkflowEdges((prev) =>
@@ -13938,6 +14714,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function saveSchool(name) {
+    if (denied('cycles', showSchoolForm && typeof showSchoolForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showSchoolForm &&
@@ -13976,6 +14754,8 @@ export default function MeleeApp() {
   }
 
   async function deleteSchool(id) {
+    if (denied('cycles', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14000,6 +14780,8 @@ export default function MeleeApp() {
   }
 
   async function saveClass(schoolId, data) {
+    if (denied('cycles', showClassForm && typeof showClassForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showClassForm &&
@@ -14051,6 +14833,8 @@ export default function MeleeApp() {
   }
 
   async function deleteClass(id) {
+    if (denied('cycles', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14074,6 +14858,8 @@ export default function MeleeApp() {
   }
 
   async function saveSession(classId, data) {
+    if (denied('cycles', showSessionForm && typeof showSessionForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       const isEditing =
         showSessionForm &&
@@ -14144,6 +14930,8 @@ export default function MeleeApp() {
     startIso,
     time
   ) {
+    if (denied('cycles', 'create')) return false;
+
     try {
       const cls = schoolClasses.find(
         (c) => c.id === classId
@@ -14223,6 +15011,8 @@ export default function MeleeApp() {
   }
 
   async function deleteSession(id) {
+    if (denied('cycles', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14245,6 +15035,8 @@ export default function MeleeApp() {
   }
 
   async function saveExercise(sessionId, data) {
+    if (denied('cycles', showExerciseForm && typeof showExerciseForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showExerciseForm &&
@@ -14288,6 +15080,8 @@ export default function MeleeApp() {
   }
 
   async function deleteExercise(id) {
+    if (denied('cycles', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14312,6 +15106,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function saveCategory(name) {
+    if (denied('seances', showCategoryForm && typeof showCategoryForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showCategoryForm &&
@@ -14350,6 +15146,8 @@ export default function MeleeApp() {
   }
 
   async function deleteCategory(id) {
+    if (denied('seances', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14373,6 +15171,8 @@ export default function MeleeApp() {
   }
 
   async function saveEdrSession(categoryId, data) {
+    if (denied('seances', showEdrSessionForm && typeof showEdrSessionForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showEdrSessionForm &&
@@ -14416,6 +15216,8 @@ export default function MeleeApp() {
   }
 
   async function deleteEdrSession(id) {
+    if (denied('seances', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14438,6 +15240,8 @@ export default function MeleeApp() {
   }
 
   async function saveEdrExercise(sessionId, data) {
+    if (denied('seances', showEdrExerciseForm && typeof showEdrExerciseForm === 'object' ? 'edit' : 'create')) return false;
+
     try {
       if (
         showEdrExerciseForm &&
@@ -14481,6 +15285,8 @@ export default function MeleeApp() {
   }
 
   async function deleteEdrExercise(id) {
+    if (denied('seances', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14505,6 +15311,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function addEvent(data) {
+    if (denied('planning', 'create')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14537,6 +15345,8 @@ export default function MeleeApp() {
   }
 
   async function deleteEvent(id) {
+    if (denied('planning', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14625,6 +15435,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function createFolder(name) {
+    if (denied('docs', 'create')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14652,6 +15464,8 @@ export default function MeleeApp() {
   }
 
   async function deleteFolder(id) {
+    if (denied('docs', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14729,6 +15543,8 @@ export default function MeleeApp() {
     projectId,
     taskId,
   }) {
+    if (denied('docs', 'create')) return false;
+
     try {
       await uploadDocumentFile({
         file,
@@ -14753,6 +15569,8 @@ export default function MeleeApp() {
   }
 
   async function reclassifyDocument(id, data) {
+    if (denied('docs', 'edit')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14781,6 +15599,8 @@ export default function MeleeApp() {
   }
 
   async function deleteDocument(doc) {
+    if (denied('docs', 'delete')) return false;
+
     try {
       await supabase.storage
         .from('documents')
@@ -14843,6 +15663,8 @@ export default function MeleeApp() {
     userDisplayName,
     date,
   }) {
+    if (denied('gestion-planning', 'create')) return false;
+
     try {
       const { week, year } = getISOWeekYear(
         new Date(date)
@@ -14889,6 +15711,8 @@ export default function MeleeApp() {
   }
 
   async function deletePlanningWeek(id) {
+    if (denied('gestion-planning', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -14915,6 +15739,8 @@ export default function MeleeApp() {
     dayIndex,
     data
   ) {
+    if (denied('gestion-planning', showPlanningEntryForm && typeof showPlanningEntryForm === 'object' && showPlanningEntryForm.entry ? 'edit' : 'create')) return false;
+
     try {
       const editingEntry =
         showPlanningEntryForm &&
@@ -14963,6 +15789,8 @@ export default function MeleeApp() {
   }
 
   async function deletePlanningEntry(id) {
+    if (denied('gestion-planning', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15203,6 +16031,8 @@ export default function MeleeApp() {
     entries,
     monday
   ) {
+    if (denied('gestion-planning', 'edit')) return false;
+
     try {
       setValidatingPlanningWeek(true);
 
@@ -15273,6 +16103,8 @@ export default function MeleeApp() {
   ===================================================== */
 
   async function createPlayer(data) {
+    if (denied('evaluations', 'create')) return false;
+
     try {
       const id = genId();
 
@@ -15309,6 +16141,8 @@ export default function MeleeApp() {
   }
 
   async function updatePlayer(id, data) {
+    if (denied('evaluations', 'edit')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15341,6 +16175,8 @@ export default function MeleeApp() {
   }
 
   async function deletePlayer(id) {
+    if (denied('evaluations', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15367,7 +16203,13 @@ export default function MeleeApp() {
     scores,
     priorities = []
   ) {
+    if (denied('evaluations', 'create')) return false;
+
     try {
+      // Un éducateur ne crée qu'un avis : c'est un responsable qui
+      // compose ensuite l'évaluation (avis global).
+      const isOpinion = session.role === 'educateur';
+
       const { error } =
         await supabase
           .from('evaluations')
@@ -15377,6 +16219,9 @@ export default function MeleeApp() {
             scores: { ...scores, _scale: EVAL_MAX },
             priorities,
             evaluated_by: session.displayName,
+            kind: isOpinion ? 'avis' : 'evaluation',
+            status: 'en_attente',
+            author_id: session.authId || null,
           });
 
       if (error) throw error;
@@ -15386,7 +16231,11 @@ export default function MeleeApp() {
       setShowEvaluationForm(false);
       setViewingEvaluationId(null);
 
-      showToast('Évaluation enregistrée.');
+      showToast(
+        isOpinion
+          ? 'Avis envoyé.'
+          : 'Évaluation enregistrée.'
+      );
     } catch (error) {
       console.error(error);
 
@@ -15397,6 +16246,8 @@ export default function MeleeApp() {
   }
 
   async function updateEvaluationPriorities(id, priorities) {
+    if (denied('evaluations', 'edit')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15423,6 +16274,8 @@ export default function MeleeApp() {
   }
 
   async function deleteEvaluation(id) {
+    if (denied('evaluations', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15444,11 +16297,80 @@ export default function MeleeApp() {
     }
   }
 
+  // Avis global : devient l'évaluation officielle du joueur, et les
+  // avis utilisés sont marqués « pris en compte ».
+  async function validateGlobalEvaluation(
+    playerId,
+    scores,
+    priorities,
+    opinions
+  ) {
+    if (denied('evaluations', 'create')) return false;
+
+    if (session.role === 'educateur') {
+      showToast(
+        "Seul un responsable peut valider l'avis global."
+      );
+      return false;
+    }
+
+    try {
+      const now = new Date().toISOString();
+      const sourceIds = opinions.map((o) => o.id);
+
+      const { error } =
+        await supabase
+          .from('evaluations')
+          .insert({
+            id: genId(),
+            player_id: playerId,
+            scores: { ...scores, _scale: EVAL_MAX },
+            priorities,
+            evaluated_by: session.displayName,
+            kind: 'evaluation',
+            status: 'en_attente',
+            author_id: session.authId || null,
+            source_ids: sourceIds,
+            validated_by: session.displayName,
+            validated_at: now,
+          });
+
+      if (error) throw error;
+
+      if (sourceIds.length) {
+        const { error: updateError } =
+          await supabase
+            .from('evaluations')
+            .update({ status: 'integre' })
+            .in('id', sourceIds);
+
+        if (updateError) throw updateError;
+      }
+
+      await loadData();
+
+      setComposeOpinions(null);
+      setViewingEvaluationId(null);
+
+      showToast('Avis global validé.');
+      return true;
+    } catch (error) {
+      console.error(error);
+
+      showToast(
+        "Impossible de valider l'avis global."
+      );
+      return false;
+    }
+  }
+
   /* =====================================================
      FINANCE
   ===================================================== */
 
   async function createTransaction(data) {
+    if (denied('finance', 'create')) return false;
+
     try {
       let documentId = null;
 
@@ -15493,6 +16415,8 @@ export default function MeleeApp() {
   }
 
   async function updateTransaction(id, data) {
+    if (denied('finance', 'edit')) return false;
+
     try {
       let documentId = data.removeDocument
         ? null
@@ -15543,6 +16467,8 @@ export default function MeleeApp() {
   }
 
   async function deleteTransaction(id) {
+    if (denied('finance', 'delete')) return false;
+
     try {
       const { error } =
         await supabase
@@ -15568,7 +16494,57 @@ export default function MeleeApp() {
      NAVIGATION
   ===================================================== */
 
+  // Menu limité aux sections que le compte peut voir.
+  const visibleNav = NAV_ITEMS.map((item) => {
+    if (!item.children) {
+      return item.id === 'home' ||
+        sessionCan(session, item.id, 'view')
+        ? item
+        : null;
+    }
+
+    const children = item.children.filter((c) =>
+      sessionCan(session, c.id, 'view')
+    );
+
+    return children.length ? { ...item, children } : null;
+  }).filter(Boolean);
+
+  useEffect(() => {
+    if (!session) return;
+
+    const allowed =
+      activeTab === 'home' ||
+      (activeTab === 'admin'
+        ? session.role === 'admin'
+        : sessionCan(session, activeTab, 'view'));
+
+    if (!allowed) setActiveTab('home');
+  }, [session, activeTab]);
+
+  function can(section, action = 'view') {
+    return sessionCan(session, section, action);
+  }
+
+  // Garde-fou côté interface ; la vraie protection est en base (RLS).
+  function denied(section, action) {
+    if (can(section, action)) return false;
+
+    showToast(
+      "Ton compte n'a pas ce droit dans cette section."
+    );
+    return true;
+  }
+
   function goToTab(id) {
+    if (
+      id !== 'home' &&
+      id !== 'admin' &&
+      !can(id, 'view')
+    ) {
+      return;
+    }
+
     setActiveTab(id);
     setSelectedProjectId(null);
     setSelectedDay(null);
@@ -16192,16 +17168,48 @@ export default function MeleeApp() {
       )
     : null;
 
-  const playerEvaluations = useMemo(
+  // Évaluations officielles (les avis des éducateurs sont à part).
+  const officialEvaluations = useMemo(
+    () =>
+      evaluations.filter(
+        (e) => e.kind !== 'avis'
+      ),
+    [evaluations]
+  );
+
+  const playerOpinions = useMemo(
     () =>
       evaluations
+        .filter(
+          (e) =>
+            e.kind === 'avis' &&
+            e.playerId === selectedPlayerId
+        )
+        .sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        ),
+    [evaluations, selectedPlayerId]
+  );
+
+  const pendingOpinionsByPlayer = useMemo(() => {
+    const map = {};
+    evaluations.forEach((e) => {
+      if (e.kind === 'avis' && e.status === 'en_attente')
+        map[e.playerId] = (map[e.playerId] || 0) + 1;
+    });
+    return map;
+  }, [evaluations]);
+
+  const playerEvaluations = useMemo(
+    () =>
+      officialEvaluations
         .filter(
           (e) => e.playerId === selectedPlayerId
         )
         .sort((a, b) =>
           b.createdAt.localeCompare(a.createdAt)
         ),
-    [evaluations, selectedPlayerId]
+    [officialEvaluations, selectedPlayerId]
   );
 
   const viewingEvaluation = viewingEvaluationId
@@ -16973,6 +17981,58 @@ export default function MeleeApp() {
           flex-shrink:0;
         }
 
+        /* ---------- Avis des éducateurs ---------- */
+
+        .melee-app .ev-opinion-values {
+          flex-basis:100%;
+          display:flex;
+          flex-wrap:wrap;
+          justify-content:flex-end;
+          gap:6px;
+          margin-top:-4px;
+        }
+
+        .melee-app .ev-opinion-chip {
+          font-size:11.5px;
+          padding:2px 8px;
+          border-radius:999px;
+          border:1px solid var(--line);
+          color:var(--ink-light);
+          white-space:nowrap;
+        }
+
+        .melee-app .ev-opinion-chip.high {
+          background:var(--pitch-tint);
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-opinion-chip.low {
+          background:var(--red-tint);
+          color:var(--red);
+        }
+
+        .melee-app .ev-opinion-pill {
+          margin-left:auto;
+          font-size:11px;
+          font-weight:600;
+          padding:2px 8px;
+          border-radius:999px;
+          background:var(--pitch-tint);
+          color:var(--pitch);
+        }
+
+        .melee-app .ev-opinion-table th,
+        .melee-app .ev-opinion-table td {
+          padding:6px 8px;
+          border-top:1px solid var(--line);
+          text-align:center;
+        }
+
+        .melee-app .ev-opinion-table td:first-child,
+        .melee-app .ev-opinion-table th:first-child {
+          text-align:left;
+        }
+
         .melee-app .ev-score-badge.small {
           font-size:17px;
           min-width:44px;
@@ -17583,6 +18643,7 @@ export default function MeleeApp() {
 
         .melee-app .ev-sub-row {
           display:flex;
+          flex-wrap:wrap;
           align-items:center;
           justify-content:space-between;
           gap:12px;
@@ -18577,7 +19638,7 @@ export default function MeleeApp() {
             </button>
 
             <nav className="sidebar-nav">
-              {NAV_ITEMS.map((item) => {
+              {visibleNav.map((item) => {
                 if (!item.children) {
                   return (
                     <button
@@ -18742,7 +19803,8 @@ export default function MeleeApp() {
                   >
                     {session.role === 'admin'
                       ? 'Administrateur'
-                      : 'Membre'}
+                      : ROLE_LABELS[session.role] ||
+                        'Membre'}
                   </span>
                 </span>
               </button>
@@ -18850,7 +19912,7 @@ export default function MeleeApp() {
                 </div>
               </div>
 
-              {users.length === 0 ? (
+              {needsBootstrap ? (
                 <BootstrapAdminForm
                   onCreate={
                     handleBootstrapCreate
@@ -20340,10 +21402,31 @@ export default function MeleeApp() {
                               Membre
                             </option>
 
+                            <option value="educateur">
+                              Éducateur
+                            </option>
+
                             <option value="admin">
                               Admin
                             </option>
                           </select>
+
+                          {user.role ===
+                            'educateur' && (
+                            <button
+                              className="icon-btn"
+                              title="Droits de l'éducateur"
+                              onClick={() =>
+                                setPermissionsUser(
+                                  user
+                                )
+                              }
+                            >
+                              <ShieldCheck
+                                size={14}
+                              />
+                            </button>
+                          )}
 
                           <button
                             className="icon-btn"
@@ -21312,10 +22395,17 @@ export default function MeleeApp() {
               !selectedPlayer && (
                 <EvaluationsListView
                   players={players}
-                  evaluations={evaluations}
+                  evaluations={officialEvaluations}
+                  pendingByPlayer={
+                    session.role === 'educateur'
+                      ? {}
+                      : pendingOpinionsByPlayer
+                  }
                   onSelectPlayer={setSelectedPlayerId}
-                  onNewPlayer={() =>
-                    setShowPlayerForm(true)
+                  onNewPlayer={
+                    can('evaluations', 'create')
+                      ? () => setShowPlayerForm(true)
+                      : null
                   }
                 />
               )}
@@ -21352,6 +22442,26 @@ export default function MeleeApp() {
                   }
                   onSavePriorities={
                     updateEvaluationPriorities
+                  }
+                  opinions={playerOpinions}
+                  isReviewer={
+                    session.role !== 'educateur'
+                  }
+                  canCreate={can('evaluations', 'create')}
+                  canEdit={can('evaluations', 'edit')}
+                  canDelete={can('evaluations', 'delete')}
+                  onComposeGlobal={(chosen) =>
+                    setComposeOpinions(chosen)
+                  }
+                  onDeleteOpinion={(id) =>
+                    setConfirmState({
+                      message: 'Supprimer cet avis ?',
+                      onConfirm: async () => {
+                        await deleteEvaluation(id);
+
+                        setConfirmState(null);
+                      },
+                    })
                   }
                   onDeleteEvaluation={(id) =>
                     setConfirmState({
@@ -24294,6 +25404,23 @@ export default function MeleeApp() {
         />
       )}
 
+      {/* DROITS D'UN EDUCATEUR */}
+
+      {permissionsUser && (
+        <PermissionsModal
+          user={permissionsUser}
+          onSave={(permissions) =>
+            updateUserPermissions(
+              permissionsUser.username,
+              permissions
+            )
+          }
+          onCancel={() =>
+            setPermissionsUser(null)
+          }
+        />
+      )}
+
       {/* REINITIALISATION MOT DE PASSE */}
 
       {resetPasswordUser && (
@@ -24712,8 +25839,38 @@ export default function MeleeApp() {
 
       {/* NOUVELLE EVALUATION */}
 
+      {composeOpinions && selectedPlayer && (() => {
+        const draft = composeGlobalFromOpinions(
+          composeOpinions
+        );
+
+        return (
+          <EvaluationFormModal
+            mode="global"
+            player={selectedPlayer}
+            opinions={composeOpinions}
+            initialScores={draft.scores}
+            initialPriorities={draft.priorities}
+            onSubmit={(scores, priorities) =>
+              validateGlobalEvaluation(
+                selectedPlayer.id,
+                scores,
+                priorities,
+                composeOpinions
+              )
+            }
+            onCancel={() => setComposeOpinions(null)}
+          />
+        );
+      })()}
+
       {showEvaluationForm && selectedPlayer && (
         <EvaluationFormModal
+          mode={
+            session.role === 'educateur'
+              ? 'avis'
+              : 'evaluation'
+          }
           player={selectedPlayer}
           onSubmit={(scores, priorities) =>
             createEvaluation(
