@@ -251,7 +251,6 @@ const EVAL_THEMES = [
     id: 'defense',
     label: 'Défense',
     subcategories: [
-      { id: 'def_plaquage', label: 'Plaquage' },
       {
         id: 'def_placement',
         label: 'Placement défensif',
